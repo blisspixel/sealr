@@ -56,9 +56,9 @@ These figures restate the pinned dependency contract at `tests/dependency-contra
 
 Pinned graph digests:
 
-- `aarch64-apple-darwin`: `8c2308999142c406944e8840e07ba3fff5c30d1b3dfd4a8f88ec36536fd93dd6`
-- `x86_64-pc-windows-msvc`: `682a4bb8f2743c1c355a9a9d24c06e90584365c33b855385a5dfad16543dca22`
-- `x86_64-unknown-linux-gnu`: `db15715f784165dfe5b97205c2c912bde7ae10914ec1eb14d35048a4ba771e29`
+- `aarch64-apple-darwin`: `0385c24a8201d9e2701e9151803d5c3ac0df4f9912d2fd545eb7c52cfa4272e8`
+- `x86_64-pc-windows-msvc`: `f6def2cbbf83e49b77bd6f7a2490eda274d711518ac3851c37c99ab5e4f5fd93`
+- `x86_64-unknown-linux-gnu`: `c1c290b9f97a6c0d4bd605a987445d301470cb2d8a1eb93dd27cbda186e2a305`
 
 ## Conditionally compiled modules
 
