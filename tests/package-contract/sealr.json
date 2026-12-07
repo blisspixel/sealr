@@ -107,6 +107,7 @@
     "tests/policy_document_compatibility.rs",
     "tests/public_api.rs",
     "tests/sevenz_public_api.rs",
+    "tests/streaming_xz_and_ratio_cap.rs",
     "tests/support/wheel_producers.rs",
     "tests/tar_bzip2_public_api.rs",
     "tests/tar_gnu_longname_public_api.rs",
