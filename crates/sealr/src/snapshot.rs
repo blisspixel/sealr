@@ -885,9 +885,13 @@ impl<'a> SourceSnapshot<'a> {
     ) -> Result<Self, Finding> {
         let directory =
             PrivateDirectory::create_in_system_temp(".sealr-source-").map_err(|error| {
+                #[cfg(windows)]
+                let hint = "set TMP or TEMP to a private directory on a supported local volume";
+                #[cfg(not(windows))]
+                let hint = "set TMPDIR to a private or sticky directory owned by you";
                 Finding::error(
                     FindingCode::SourceIo,
-                    format!("create private source directory: {error}"),
+                    format!("create private source directory: {error}; {hint}"),
                 )
             })?;
         let root = directory.root().map_err(|error| {

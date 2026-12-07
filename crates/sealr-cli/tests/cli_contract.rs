@@ -2130,7 +2130,7 @@ fn refusal_text_names_the_member_and_the_observed_bytes() {
         checksum_view["findings"][0]["detail"]
             .as_str()
             .unwrap()
-            .contains("observed 7-digit checksum, as written by git archive and npm")
+            .contains("observed 7-digit checksum, as written by git archive, npm, and maturin")
     );
     assert!(checksum_view["findings"][0].get("hint").is_none());
 
@@ -2662,4 +2662,58 @@ fn terminal_summary_color_follows_no_color_and_clicolor_force() {
     let dumb_err = String::from_utf8_lossy(&dumb.stderr);
     assert!(!dumb_err.contains('\u{1b}'), "{dumb_err}");
     assert!(dumb_err.starts_with("allowed:"), "{dumb_err}");
+}
+
+#[test]
+fn missing_or_unsafe_temp_dir_names_temporary_directory_and_env_hint() {
+    let (run, fixtures) = fixture_set("temp-dir-detail");
+    let missing = run.path.join("does-not-exist");
+
+    let mut command = Command::new(env!("CARGO_BIN_EXE_sealr"));
+    command.arg(&fixtures.allowed);
+    #[cfg(windows)]
+    {
+        command.env("TMP", &missing).env("TEMP", &missing);
+    }
+    #[cfg(not(windows))]
+    {
+        command.env("TMPDIR", &missing);
+    }
+    let output = command.output().expect("sealr should start");
+    assert_eq!(output.status.code(), Some(2));
+    let view = json(&output.stdout, "missing temp dir view");
+    assert_eq!(view["findings"][0]["code"], "source.io");
+    let detail = view["findings"][0]["detail"].as_str().unwrap();
+    assert!(detail.contains("temporary directory "), "{detail}");
+    assert!(detail.contains("does-not-exist"), "{detail}");
+    assert!(!detail.contains("destination parent"), "{detail}");
+    #[cfg(windows)]
+    assert!(detail.contains("TMP or TEMP"), "{detail}");
+    #[cfg(not(windows))]
+    assert!(detail.contains("TMPDIR"), "{detail}");
+
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+
+        let world_writable = run.path.join("ww");
+        fs::create_dir(&world_writable).unwrap();
+        fs::set_permissions(&world_writable, fs::Permissions::from_mode(0o777)).unwrap();
+        let output = Command::new(env!("CARGO_BIN_EXE_sealr"))
+            .arg(&fixtures.allowed)
+            .env("TMPDIR", &world_writable)
+            .output()
+            .expect("sealr should start");
+        assert_eq!(output.status.code(), Some(2));
+        let view = json(&output.stdout, "unsafe temp dir view");
+        assert_eq!(view["findings"][0]["code"], "source.io");
+        let detail = view["findings"][0]["detail"].as_str().unwrap();
+        assert!(detail.contains("temporary directory "), "{detail}");
+        assert!(
+            detail.contains("cross-principal namespace mutation"),
+            "{detail}"
+        );
+        assert!(detail.contains("TMPDIR"), "{detail}");
+        assert!(!detail.contains("destination parent"), "{detail}");
+    }
 }

@@ -19,7 +19,9 @@ pub(crate) const TAR_RECORD_LEN: u64 = 10_240;
 pub(crate) const TAR_TERMINATOR_LEN: u64 = 1_024;
 /// Maximum mandatory TAR framing bytes excluded by `derived_tar_ratio_numerator`:
 /// the 1,024-byte two-zero-block terminator plus at most 10,239 bytes finishing
-/// the 10,240-byte record that contains it.
+/// the 10,240-byte record that contains the end of that terminator (at most
+/// 10,752 bytes for 512-byte-aligned TAR when the terminator straddles a record
+/// boundary).
 pub(crate) const MAX_EXCLUDED_TAR_FRAMING: u64 = TAR_TERMINATOR_LEN + TAR_RECORD_LEN - 1;
 
 /// Effective pre-decode byte limit for a compressed TAR wrapper.
@@ -70,12 +72,13 @@ pub(crate) fn derived_tar_decode_cap(
 /// Bytes charged to a derived TAR compression ratio.
 ///
 /// The verified 1024-byte terminator and the verified all-zero bytes that
-/// finish the single 10240-byte record containing that terminator are
-/// mandatory framing, not payload expansion. Every other decoded byte stays
-/// in the numerator, including member headers, member payloads, per-member
-/// block padding, and trailing zeros past that one record. A terminator that
-/// is not exactly 1024 bytes or is not adjacent to the trailing-zero range
-/// charges the full decoded length.
+/// finish the 10240-byte record containing the end of that terminator are
+/// mandatory framing, not payload expansion (at most 10,752 bytes for
+/// 512-byte-aligned TAR when the terminator straddles a record boundary). Every
+/// other decoded byte stays in the numerator, including member headers, member
+/// payloads, per-member block padding, and trailing zeros past that record. A
+/// terminator that is not exactly 1024 bytes or is not adjacent to the
+/// trailing-zero range charges the full decoded length.
 pub(crate) fn derived_tar_ratio_numerator(
     decoded_len: u64,
     terminator_offset: u64,
@@ -185,7 +188,7 @@ mod tests {
     }
 
     #[test]
-    fn derived_tar_numerator_excludes_only_one_record_of_framing() {
+    fn derived_tar_numerator_excludes_only_terminator_record_framing() {
         // One small ustar member: header and payload end at 1024, the
         // terminator occupies 1024..2048, and the rest of that record is pad.
         assert_eq!(
@@ -201,6 +204,13 @@ mod tests {
         assert_eq!(
             derived_tar_ratio_numerator(2_048, 1_024, 1_024, 2_048, 0),
             1_024
+        );
+        // A terminator that straddles a 10,240-byte record boundary excludes
+        // both the 1,024-byte terminator and the remaining 9,728 zero bytes
+        // finishing the second record (10,752 bytes total).
+        assert_eq!(
+            derived_tar_ratio_numerator(20_480, 9_728, 1_024, 10_752, 9_728),
+            9_728
         );
         // A terminator that already ends on a record boundary has no mandatory
         // pad. Zeros in the following record stay charged.

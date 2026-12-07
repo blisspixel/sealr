@@ -687,15 +687,35 @@ impl PrivateDirectory {
             ));
         }
 
-        let parent_path = fs::canonicalize(std::env::temp_dir())?;
-        let parent = CapDir::open_ambient_dir(&parent_path, ambient_authority())?;
+        let temp_dir = std::env::temp_dir();
+        let parent_path = fs::canonicalize(&temp_dir).map_err(|error| {
+            io::Error::new(
+                error.kind(),
+                format!("temporary directory {}: {error}", temp_dir.display()),
+            )
+        })?;
+        let parent =
+            CapDir::open_ambient_dir(&parent_path, ambient_authority()).map_err(|error| {
+                io::Error::new(
+                    error.kind(),
+                    format!("temporary directory {}: {error}", parent_path.display()),
+                )
+            })?;
         #[cfg(not(windows))]
-        ensure_parent_namespace_safe(&parent).map_err(finding_as_io)?;
+        ensure_parent_namespace_safe_for(
+            &parent,
+            &format!("temporary directory {}", parent_path.display()),
+        )
+        .map_err(finding_as_io)?;
         #[cfg(windows)]
         windows::probe_supported_parent(&parent).map_err(|error| {
             io::Error::new(
                 error.error.kind(),
-                format!("unsupported private-spool parent: {}", error.error),
+                format!(
+                    "temporary directory {} is unsupported: {}",
+                    parent_path.display(),
+                    error.error
+                ),
             )
         })?;
 
@@ -2473,12 +2493,17 @@ fn create_stage(_parent: &CapDir, _name: &Path) -> Result<CapDir, StageCreateErr
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 fn ensure_parent_namespace_safe(parent: &CapDir) -> Result<(), Finding> {
+    ensure_parent_namespace_safe_for(parent, "destination parent")
+}
+
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+fn ensure_parent_namespace_safe_for(parent: &CapDir, label: &str) -> Result<(), Finding> {
     use cap_std::fs::MetadataExt;
 
     let metadata = parent.dir_metadata().map_err(|_| {
         Finding::error(
             FindingCode::MaterializeUnsafeParent,
-            "destination parent security metadata could not be read",
+            format!("{label} security metadata could not be read"),
         )
     })?;
     let owner = metadata.uid();
@@ -2487,16 +2512,16 @@ fn ensure_parent_namespace_safe(parent: &CapDir) -> Result<(), Finding> {
     if owner != effective_uid && owner != 0 {
         return Err(Finding::error(
             FindingCode::MaterializeUnsafeParent,
-            "destination parent is owned by an untrusted principal",
+            format!("{label} is owned by an untrusted principal"),
         ));
     }
     if !unix_parent_mode_is_safe(owner, effective_uid, mode) {
         return Err(Finding::error(
             FindingCode::MaterializeUnsafeParent,
-            "destination parent permits cross-principal namespace mutation",
+            format!("{label} permits cross-principal namespace mutation"),
         ));
     }
-    ensure_no_apple_extended_acl(parent, "destination parent")
+    ensure_no_apple_extended_acl(parent, label)
 }
 
 #[cfg(any(target_os = "linux", target_os = "macos"))]
@@ -2509,6 +2534,11 @@ fn unix_parent_mode_is_safe(owner: u32, effective_uid: u32, mode: u32) -> bool {
 
 #[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
 fn ensure_parent_namespace_safe(_parent: &CapDir) -> Result<(), Finding> {
+    Ok(())
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos", windows)))]
+fn ensure_parent_namespace_safe_for(_parent: &CapDir, _label: &str) -> Result<(), Finding> {
     Ok(())
 }
 
