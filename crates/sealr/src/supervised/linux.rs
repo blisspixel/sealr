@@ -961,7 +961,7 @@ fn drain_member_read(
             .max(1);
         let mut descriptors = [
             libc::pollfd {
-                fd: output_reader.as_raw_fd(),
+                fd: if eof { -1 } else { output_reader.as_raw_fd() },
                 events: libc::POLLIN,
                 revents: 0,
             },
@@ -1003,7 +1003,7 @@ fn drain_member_read(
                 format!("member-read worker exited before finalization as {status}"),
             ));
         }
-        if descriptors[0].revents & (libc::POLLIN | libc::POLLHUP) != 0 {
+        if !eof && descriptors[0].revents & (libc::POLLIN | libc::POLLHUP) != 0 {
             loop {
                 let mut chunk = [0_u8; 64 * 1024];
                 match rustix::io::read(&output_reader, &mut chunk) {

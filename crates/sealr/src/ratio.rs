@@ -17,6 +17,55 @@ pub fn ratio_exceeds(uncomp: u64, comp: u64, max_ratio: u64) -> bool {
 /// POSIX/GNU tar write records. GNU tar's default blocking factor is 20.
 pub(crate) const TAR_RECORD_LEN: u64 = 10_240;
 pub(crate) const TAR_TERMINATOR_LEN: u64 = 1_024;
+/// Maximum mandatory TAR framing bytes excluded by `derived_tar_ratio_numerator`:
+/// the 1,024-byte two-zero-block terminator plus at most 10,239 bytes finishing
+/// the 10,240-byte record that contains it.
+pub(crate) const MAX_EXCLUDED_TAR_FRAMING: u64 = TAR_TERMINATOR_LEN + TAR_RECORD_LEN - 1;
+
+/// Effective pre-decode byte limit for a compressed TAR wrapper.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct DerivedDecodeCap {
+    /// Maximum decoded bytes allowed before the wrapper stops decoding.
+    pub(crate) limit: u64,
+    /// Present when `max_ratio` tightened `limit` strictly below
+    /// `max_derived_archive_bytes`.
+    pub(crate) ratio_bound: Option<u64>,
+}
+
+/// Bound decoded TAR bytes before decompression using `max_ratio` and the
+/// compressed source size.
+///
+/// Any archive admitted by `derived_ratio_stop` satisfies:
+/// `decoded_len <= numerator + MAX_EXCLUDED_TAR_FRAMING <= max_ratio * comp + MAX_EXCLUDED_TAR_FRAMING <= max_ratio * source_len + MAX_EXCLUDED_TAR_FRAMING`.
+/// Stopping the decoder once output exceeds this bound refuses nothing that
+/// would otherwise be admitted while preventing small bombs from spooling up to
+/// `max_derived_archive_bytes`.
+pub(crate) fn derived_tar_decode_cap(
+    max_derived_archive_bytes: u64,
+    source_len: u64,
+    max_ratio: Option<u64>,
+) -> DerivedDecodeCap {
+    let Some(max_ratio) = max_ratio else {
+        return DerivedDecodeCap {
+            limit: max_derived_archive_bytes,
+            ratio_bound: None,
+        };
+    };
+    let ratio_cap = max_ratio
+        .saturating_mul(source_len)
+        .saturating_add(MAX_EXCLUDED_TAR_FRAMING);
+    if ratio_cap < max_derived_archive_bytes {
+        DerivedDecodeCap {
+            limit: ratio_cap,
+            ratio_bound: Some(max_ratio),
+        }
+    } else {
+        DerivedDecodeCap {
+            limit: max_derived_archive_bytes,
+            ratio_bound: None,
+        }
+    }
+}
 
 /// Bytes charged to a derived TAR compression ratio.
 ///
@@ -70,6 +119,34 @@ mod kani_proofs {
             .is_some_and(|threshold| uncomp > threshold);
 
         assert_eq!(ratio_exceeds(uncomp, comp, max_ratio), expected);
+    }
+
+    #[kani::proof]
+    #[kani::solver(kissat)]
+    fn derived_tar_decode_cap_never_rejects_ratio_admissible_tar() {
+        let decoded_len: u64 = kani::any();
+        let terminator_offset: u64 = kani::any();
+        let terminator_len: u64 = kani::any();
+        let trailing_offset: u64 = kani::any();
+        let trailing_len: u64 = kani::any();
+        let source_len: u64 = kani::any();
+        let compressed_len: u64 = kani::any();
+        let max_ratio: u64 = kani::any();
+        let max_derived: u64 = kani::any();
+        kani::assume(compressed_len <= source_len);
+        kani::assume(decoded_len <= max_derived);
+
+        let numerator = derived_tar_ratio_numerator(
+            decoded_len,
+            terminator_offset,
+            terminator_len,
+            trailing_offset,
+            trailing_len,
+        );
+        if !ratio_exceeds(numerator, compressed_len, max_ratio) {
+            let cap = derived_tar_decode_cap(max_derived, source_len, Some(max_ratio));
+            assert!(decoded_len <= cap.limit);
+        }
     }
 }
 
@@ -170,5 +247,41 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn derived_tar_decode_cap_bounds_small_inputs_and_respects_derived_ceiling() {
+        // Without max_ratio, the derived ceiling stands unchanged.
+        assert_eq!(
+            derived_tar_decode_cap(512 * 1024 * 1024, 490, None),
+            DerivedDecodeCap {
+                limit: 512 * 1024 * 1024,
+                ratio_bound: None,
+            }
+        );
+        // Small 490-byte bomb with 100:1 ratio caps at 490 * 100 + 11,263 = 60,263 bytes.
+        assert_eq!(
+            derived_tar_decode_cap(512 * 1024 * 1024, 490, Some(100)),
+            DerivedDecodeCap {
+                limit: 49_000 + MAX_EXCLUDED_TAR_FRAMING,
+                ratio_bound: Some(100),
+            }
+        );
+        // When max_derived_archive_bytes is already tighter, keep it with ratio_bound = None.
+        assert_eq!(
+            derived_tar_decode_cap(20_000, 490, Some(100)),
+            DerivedDecodeCap {
+                limit: 20_000,
+                ratio_bound: None,
+            }
+        );
+        // Overflow saturates safely and falls back to max_derived_archive_bytes.
+        assert_eq!(
+            derived_tar_decode_cap(512 * 1024 * 1024, u64::MAX, Some(100)),
+            DerivedDecodeCap {
+                limit: 512 * 1024 * 1024,
+                ratio_bound: None,
+            }
+        );
     }
 }

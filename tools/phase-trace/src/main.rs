@@ -68,7 +68,7 @@ fn main() -> ExitCode {
     {
         let _ = worker_path;
         eprintln!("phase trace requires Linux");
-        return ExitCode::from(2);
+        ExitCode::from(2)
     }
 
     #[cfg(target_os = "linux")]

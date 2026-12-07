@@ -1157,6 +1157,49 @@ impl<'a> SourceSnapshot<'a> {
         Ok(output)
     }
 
+    /// Stream one checked range in fixed-size chunks without allocating the full
+    /// region in memory. Returning `Ok(false)` stops streaming early.
+    pub(crate) fn visit_range<F>(
+        &self,
+        offset: u64,
+        len: u64,
+        mut visit: F,
+    ) -> Result<bool, Finding>
+    where
+        F: FnMut(&[u8]) -> Result<bool, Finding>,
+    {
+        self.checked_range(offset, len)?;
+        if len == 0 {
+            return Ok(true);
+        }
+        let chunk_len = usize::try_from(len.min(COPY_BUFFER_BYTES as u64))
+            .expect("copy buffer length fits usize");
+        let mut buffer = vec![0_u8; chunk_len];
+        let mut cursor = offset;
+        let mut remaining = len;
+        while remaining > 0 {
+            let step = usize::try_from(remaining.min(buffer.len() as u64))
+                .expect("copy buffer step fits usize");
+            self.read_exact_at(cursor, &mut buffer[..step])?;
+            if !visit(&buffer[..step])? {
+                return Ok(false);
+            }
+            cursor += step as u64;
+            remaining -= step as u64;
+        }
+        Ok(true)
+    }
+
+    /// Compute CRC32 over one checked range incrementally in fixed-size chunks.
+    pub(crate) fn crc32_range(&self, offset: u64, len: u64) -> Result<u32, Finding> {
+        let mut hasher = crc32fast::Hasher::new();
+        self.visit_range(offset, len, |chunk| {
+            hasher.update(chunk);
+            Ok(true)
+        })?;
+        Ok(hasher.finalize())
+    }
+
     /// Open a checked reader limited to one exact snapshot range.
     pub(crate) fn reader(
         &self,

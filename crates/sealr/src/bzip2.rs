@@ -580,7 +580,7 @@ fn scan_block_magics(
     let len = source.len();
     let mut cursor = 0_u64;
     while cursor < len {
-        let step = DECODE_STEP_BYTES.min((len - cursor) as usize) as u64;
+        let step = (DECODE_STEP_BYTES as u64).min(len - cursor);
         let chunk = read_vec(source, cursor, step)?;
         for byte in &chunk {
             acc = (acc << 8) | u64::from(*byte);
