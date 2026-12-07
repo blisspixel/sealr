@@ -14,8 +14,8 @@ pwsh -NoProfile -File scripts/generate_tcb_report.ps1
 
 | Measurement | Value |
 |---|---|
-| Runtime Rust lines (crates/sealr/src) | 47663 |
-| In-crate test lines | 20660 |
+| Runtime Rust lines (crates/sealr/src) | 47707 |
+| In-crate test lines | 20687 |
 | `unsafe` uses in runtime code | 57 |
 | `unsafe` uses in test code | 13 |
 | `extern "C"` blocks in runtime code | 1 |
@@ -92,14 +92,14 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/ir.rs` | 3492 | 281 | 0 | 16 |
 | `crates/sealr/src/jail.rs` | 375 | 185 | 0 | 4 |
 | `crates/sealr/src/lib.rs` | 233 | 0 | 0 | 0 |
-| `crates/sealr/src/materialize.rs` | 2633 | 1506 | 0 | 0 |
+| `crates/sealr/src/materialize.rs` | 2663 | 1506 | 0 | 0 |
 | `crates/sealr/src/materialize/apple.rs` | 33 | 39 | 3 | 0 |
 | `crates/sealr/src/materialize/windows.rs` | 961 | 69 | 41 | 8 |
 | `crates/sealr/src/outcome.rs` | 265 | 78 | 0 | 0 |
 | `crates/sealr/src/phase_trace.rs` | 144 | 76 | 0 | 0 |
 | `crates/sealr/src/policy.rs` | 1175 | 894 | 0 | 1 |
 | `crates/sealr/src/quota.rs` | 82 | 51 | 0 | 0 |
-| `crates/sealr/src/ratio.rs` | 152 | 135 | 0 | 0 |
+| `crates/sealr/src/ratio.rs` | 155 | 142 | 0 | 0 |
 | `crates/sealr/src/semantic_record.rs` | 4711 | 4032 | 0 | 45 |
 | `crates/sealr/src/semantic_record/executor.rs` | 498 | 0 | 0 | 0 |
 | `crates/sealr/src/semantic_record/member_read.rs` | 383 | 0 | 0 | 0 |
@@ -108,7 +108,7 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/semantic_record/worker_lab.rs` | 1026 | 625 | 0 | 0 |
 | `crates/sealr/src/semantic_record/worker_runtime.rs` | 797 | 554 | 0 | 0 |
 | `crates/sealr/src/sevenz.rs` | 1148 | 387 | 0 | 10 |
-| `crates/sealr/src/snapshot.rs` | 1457 | 664 | 0 | 8 |
+| `crates/sealr/src/snapshot.rs` | 1461 | 664 | 0 | 8 |
 | `crates/sealr/src/stage_witness.rs` | 221 | 151 | 0 | 0 |
 | `crates/sealr/src/supervised.rs` | 642 | 0 | 0 | 5 |
 | `crates/sealr/src/supervised/linux.rs` | 1693 | 0 | 4 | 4 |
@@ -129,5 +129,5 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/worker_protocol/mod.rs` | 15 | 0 | 0 | 0 |
 | `crates/sealr/src/worker_protocol/sealed.rs` | 254 | 132 | 0 | 2 |
 | `crates/sealr/src/xz.rs` | 1131 | 455 | 0 | 2 |
-| `crates/sealr/src/zip.rs` | 2230 | 1303 | 0 | 84 |
+| `crates/sealr/src/zip.rs` | 2237 | 1323 | 0 | 84 |
 | `crates/sealr/src/zstd.rs` | 704 | 369 | 0 | 3 |
