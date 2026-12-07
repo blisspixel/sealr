@@ -811,18 +811,23 @@ pub(crate) fn audit_sevenz_covering(
         if sub_cursor != cursor {
             return Err(fail("7z substreams do not exactly tile their folder"));
         }
-        let folder_bytes = snapshot
-            .read_vec(folder.pack_stream.offset, folder.pack_stream.len)
-            .map_err(|_| fail("a 7z pack stream is outside the snapshot"))?;
-        if let Some(declared) = folder.pack_crc
-            && crc32(&folder_bytes) != declared
-        {
-            return Err(fail("a 7z pack-stream CRC32 disagrees with its bytes"));
+        if cursor > snapshot.len() {
+            return Err(fail("a 7z pack stream is outside the snapshot"));
         }
-        if let Some(declared) = folder.folder_crc
-            && crc32(&folder_bytes) != declared
-        {
-            return Err(fail("a 7z folder CRC32 disagrees with its bytes"));
+        if folder.pack_crc.is_some() || folder.folder_crc.is_some() {
+            let actual = snapshot
+                .crc32_range(folder.pack_stream.offset, folder.pack_stream.len)
+                .map_err(|_| fail("a 7z pack stream is outside the snapshot"))?;
+            if let Some(declared) = folder.pack_crc
+                && actual != declared
+            {
+                return Err(fail("a 7z pack-stream CRC32 disagrees with its bytes"));
+            }
+            if let Some(declared) = folder.folder_crc
+                && actual != declared
+            {
+                return Err(fail("a 7z folder CRC32 disagrees with its bytes"));
+            }
         }
     }
     if cursor != sevenz.next_header.offset {
@@ -2291,17 +2296,20 @@ pub(crate) fn audit_tar_gnu_longname_covering(
                 })
                 .count();
             if member.kind == MemberKind::Directory {
-                let expected_canonical = member.decoded_name.strip_suffix('/');
-                match expected_canonical {
-                    Some(path)
-                        if strip_actions == 1
-                            && member.canonical_path.as_bytes() == path.as_bytes() => {}
-                    None if strip_actions == 0
-                        && member.canonical_path.as_bytes() == member.decoded_name.as_bytes() => {}
-                    _ => {
-                        return Err(fail("GNU directory slash normalization is inconsistent")
-                            .on(&member.decoded_name));
-                    }
+                let (stripped, expected_actions) = match member.decoded_name.strip_suffix('/') {
+                    Some(path) => (path, 1_usize),
+                    None => (member.decoded_name.as_str(), 0_usize),
+                };
+                let mut rest = stripped;
+                while let Some(next) = rest.strip_prefix("./") {
+                    rest = next;
+                }
+                let expected = if rest == "." { "" } else { rest };
+                if strip_actions != expected_actions
+                    || member.canonical_path.as_bytes() != expected.as_bytes()
+                {
+                    return Err(fail("GNU directory slash normalization is inconsistent")
+                        .on(&member.decoded_name));
                 }
             } else if strip_actions != 0 {
                 return Err(fail("GNU file has directory-only normalization evidence")

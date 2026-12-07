@@ -150,7 +150,7 @@ The gzip-wrapped PAX and GNU compositions reuse the exact Alpha.10 wrapper threa
 | Inner-dialect aliasing through the wrapper | Each composition invokes exactly one inner parser against the derived domain; no detection, retry, or fallback between ustar, PAX, and GNU exists. |
 | Derived-domain substitution | The ready boundary requires exactly two snapshots and one full-source transform whose recorded output length and SHA-256 match the derived snapshot and the wrapper evidence, then replays wrapper CRC32 and ISIZE against the derived bytes. |
 | Identity collapse across encodings | Source identity names the compressed bytes, layout identity (`sealrTreeV7`/`sealrTreeV8`) binds wrapper fields plus the complete inner layout, and only content identity is shared with the raw dialect. |
-| Decompression resource abuse | `max_derived_archive_bytes` bounds the decoded TAR, `max_ratio` bounds expansion against the recorded Deflate payload, and the wrapper metadata is charged against `max_metadata_bytes` before the inner parse. |
+| Decompression resource abuse | Before decoding, `min(max_derived_archive_bytes, max_ratio * source_len + 11,263)` caps derived TAR spooling so small expansion bombs stop early with `quota.ratio`; after decoding, `max_ratio` re-checks expansion against the recorded compressed payload length (excluding at most one mandatory TAR terminator and final record pad), and wrapper metadata is charged against `max_metadata_bytes` before the inner parse. |
 
 ### Zstd wrapper threats
 

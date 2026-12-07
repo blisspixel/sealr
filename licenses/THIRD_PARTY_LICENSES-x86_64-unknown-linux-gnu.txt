@@ -218,7 +218,7 @@ serde_derive 1.0.229
 Declared license: MIT OR Apache-2.0
 Source: https://github.com/serde-rs/serde
 
-serde_json 1.0.151
+serde_json 1.0.157
 Declared license: MIT OR Apache-2.0
 Source: https://github.com/serde-rs/json
 
@@ -3024,7 +3024,7 @@ Used by:
 - serde 1.0.229
 - serde_core 1.0.229
 - serde_derive 1.0.229
-- serde_json 1.0.151
+- serde_json 1.0.157
 - syn 2.0.119
 - syn 3.0.3
 - thiserror-impl 2.0.20

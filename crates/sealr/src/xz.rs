@@ -238,25 +238,37 @@ pub(crate) fn check_len(check_id: u8) -> Option<u64> {
     }
 }
 
-/// Hash `bytes` under the admitted check id and compare with the recorded value.
-pub(crate) fn check_matches(check_id: u8, bytes: &[u8], expected: &[u8]) -> bool {
+/// Stream a snapshot range in fixed-size chunks, hashing under `check_id` and
+/// comparing with `expected` without allocating the full range in memory.
+pub(crate) fn check_range_matches(
+    check_id: u8,
+    snapshot: &SourceSnapshot<'_>,
+    offset: u64,
+    len: u64,
+    expected: &[u8],
+) -> Result<bool, Finding> {
     match check_id {
         CHECK_CRC32 => {
-            let mut hasher = crc32fast::Hasher::new();
-            hasher.update(bytes);
-            expected == hasher.finalize().to_le_bytes()
+            let actual = snapshot.crc32_range(offset, len)?;
+            Ok(expected == actual.to_le_bytes())
         }
         CHECK_CRC64 => {
             let mut hasher = Crc64::new();
-            hasher.update(bytes);
-            expected == hasher.finalize().to_le_bytes()
+            snapshot.visit_range(offset, len, |chunk| {
+                hasher.update(chunk);
+                Ok(true)
+            })?;
+            Ok(expected == hasher.finalize().to_le_bytes())
         }
         CHECK_SHA256 => {
             let mut hasher = Sha256::new();
-            hasher.update(bytes);
-            expected == hasher.finalize().as_slice()
+            snapshot.visit_range(offset, len, |chunk| {
+                hasher.update(chunk);
+                Ok(true)
+            })?;
+            Ok(expected == hasher.finalize().as_slice())
         }
-        _ => false,
+        _ => Ok(false),
     }
 }
 
@@ -477,6 +489,20 @@ fn parse_container(
     }
     let backward_stored = u32::from_le_bytes([footer[4], footer[5], footer[6], footer[7]]);
     let index_len = (u64::from(backward_stored) + 1) * 4;
+    let base_metadata = STREAM_HEADER_LEN
+        .checked_add(STREAM_FOOTER_LEN)
+        .and_then(|value| value.checked_add(index_len))
+        .ok_or_else(|| XzError::structure("XZ metadata total overflowed u64"))?;
+    if base_metadata > limits.max_metadata_bytes {
+        return Err(XzError::new(
+            XzErrorKind::HeaderLimit,
+            FindingCode::QuotaMetadata,
+            format!(
+                "xz wrapper metadata {base_metadata} exceeds {}-byte limit",
+                limits.max_metadata_bytes
+            ),
+        ));
+    }
     let index_offset = footer_offset
         .checked_sub(index_len)
         .filter(|offset| *offset >= STREAM_HEADER_LEN)
@@ -614,10 +640,11 @@ fn parse_block(
         header_bytes[header_bytes.len() - 2],
         header_bytes[header_bytes.len() - 1],
     ]);
-    if crc32(&header_bytes[..header_bytes.len() - 4]) != declared_crc {
+    let body = &header_bytes[..header_bytes.len() - 4];
+    if crc32(body) != declared_crc {
         return Err(XzError::structure("XZ block-header CRC32 mismatch"));
     }
-    let flags = header_bytes[1];
+    let flags = body[1];
     if flags & 0x3C != 0 {
         return Err(XzError::structure(
             "reserved XZ block-flag bits must be zero",
@@ -640,29 +667,29 @@ fn parse_block(
     }
     let mut cursor = 2_usize;
     let declared_compressed = if has_compressed {
-        Some(decode_varint(&header_bytes, &mut cursor)?)
+        Some(decode_varint(body, &mut cursor)?)
     } else {
         None
     };
     let declared_uncompressed = if has_uncompressed {
-        Some(decode_varint(&header_bytes, &mut cursor)?)
+        Some(decode_varint(body, &mut cursor)?)
     } else {
         None
     };
-    let filter_id = decode_varint(&header_bytes, &mut cursor)?;
+    let filter_id = decode_varint(body, &mut cursor)?;
     if filter_id != LZMA2_FILTER_ID {
         return Err(XzError::unsupported(
             XzErrorKind::FilterUnsupported,
             format!("xz filter {filter_id:#x} is outside the LZMA2-only profile"),
         ));
     }
-    let properties_len = decode_varint(&header_bytes, &mut cursor)?;
+    let properties_len = decode_varint(body, &mut cursor)?;
     if properties_len != 1 {
         return Err(XzError::structure(
             "the LZMA2 filter carries an unexpected properties length",
         ));
     }
-    let dict_property = *header_bytes
+    let dict_property = *body
         .get(cursor)
         .ok_or_else(|| XzError::structure("the LZMA2 dictionary property is truncated"))?;
     cursor += 1;
@@ -684,7 +711,7 @@ fn parse_block(
             ),
         ));
     }
-    for byte in &header_bytes[cursor..header_bytes.len() - 4] {
+    for byte in &body[cursor..] {
         if *byte != 0 {
             return Err(XzError::structure("XZ block-header padding is not zero"));
         }
@@ -764,8 +791,9 @@ fn parse_block(
     })
 }
 
-/// Independently re-hash each block's decoded range and compare it with the
-/// recorded check value, without trusting the decoder's internal verification.
+/// Independently re-hash each block's decoded range in fixed-size chunks and
+/// compare it with the recorded check value, without trusting the decoder's
+/// internal verification or allocating the entire block in memory.
 fn verify_block_checks(
     check_id: u8,
     blocks: &[XzBlockFrame],
@@ -773,10 +801,15 @@ fn verify_block_checks(
 ) -> Result<(), XzError> {
     let mut cursor = 0_u64;
     for block in blocks {
-        let decoded = output
-            .read_vec(cursor, block.uncompressed_len)
-            .map_err(XzError::source)?;
-        if !check_matches(check_id, &decoded, &block.check_value) {
+        let matched = check_range_matches(
+            check_id,
+            output,
+            cursor,
+            block.uncompressed_len,
+            &block.check_value,
+        )
+        .map_err(XzError::source)?;
+        if !matched {
             return Err(XzError::new(
                 XzErrorKind::CheckMismatch,
                 FindingCode::CrcMismatch,
@@ -803,8 +836,11 @@ fn classify_trailing(source: &SourceSnapshot<'_>, consumed: u64) -> XzError {
     }
     let trailing_len = source.len() - consumed;
     if trailing_len.is_multiple_of(4)
-        && let Ok(trailing) = source.read_vec(consumed, trailing_len)
-        && trailing.iter().all(|byte| *byte == 0)
+        && source
+            .visit_range(consumed, trailing_len, |chunk| {
+                Ok(chunk.iter().all(|byte| *byte == 0))
+            })
+            .unwrap_or(false)
     {
         return XzError::new(
             XzErrorKind::ConcatenatedStream,
@@ -1455,5 +1491,96 @@ mod tests {
             transforms.records()[0].profile,
             TransformProfile::XzSingleStreamV1
         );
+    }
+
+    #[test]
+    fn block_checks_and_trailing_scan_stream_in_fixed_chunks() {
+        let content: Vec<u8> = (0..(200 * 1024_usize))
+            .map(|i| (i.wrapping_mul(31).wrapping_add(7) & 0xff) as u8)
+            .collect();
+        for check_id in [CHECK_CRC32, CHECK_CRC64, CHECK_SHA256] {
+            let member = built_stream(&content, check_id, false);
+            crate::snapshot::reset_test_read_ranges();
+            let decoded = decode_single_stream(
+                &snapshot(&member),
+                XzLimits {
+                    max_metadata_bytes: 1024 * 1024,
+                    max_output_bytes: 1024 * 1024,
+                },
+            )
+            .unwrap();
+            assert_eq!(decoded.output.len(), content.len() as u64);
+            let ranges = crate::snapshot::test_read_ranges();
+            assert!(
+                !ranges.is_empty(),
+                "expected streamed snapshot reads for check_id {check_id}"
+            );
+            for (_, len) in ranges {
+                assert!(
+                    len <= 64 * 1024,
+                    "single read of {len} bytes exceeded 64 KiB chunk bound for check_id {check_id}"
+                );
+            }
+        }
+
+        // Large all-zero trailing padding must also stream in fixed chunks.
+        let mut padded = built_stream(b"small", CHECK_CRC32, false);
+        padded.extend(std::iter::repeat_n(0_u8, 160 * 1024));
+        crate::snapshot::reset_test_read_ranges();
+        let error = decode_single_stream(&snapshot(&padded), limits()).unwrap_err();
+        assert_eq!(error.kind, XzErrorKind::ConcatenatedStream);
+        for (_, len) in crate::snapshot::test_read_ranges() {
+            assert!(
+                len <= 64 * 1024,
+                "trailing scan read {len} bytes (> 64 KiB)"
+            );
+        }
+    }
+
+    #[test]
+    fn block_header_cannot_read_into_crc_trailer_or_allocate_oversized_index() {
+        // 8-byte header (4-byte body + 4-byte CRC) where varints cross past
+        // byte 4 into the CRC trailer; without slicing to `body = &header[..len-4]`,
+        // `dict_property` would be read from the CRC bytes and `&header[5..4]` would panic.
+        let mut tight_body = vec![0x01, 0x00, 0x21, 0x01]; // body len 4: dict_property missing
+        let crc = crc32(&tight_body);
+        tight_body.extend_from_slice(&crc.to_le_bytes());
+        assert_eq!(tight_body.len(), 8);
+        let mut raw = HEADER_MAGIC.to_vec();
+        raw.push(0);
+        raw.push(CHECK_CRC32);
+        raw.extend_from_slice(&crc32(&[0, CHECK_CRC32]).to_le_bytes());
+        raw.extend_from_slice(&tight_body);
+        raw.resize(64, 0);
+        let snap = snapshot(&raw);
+        let err = parse_block(&snap, STREAM_HEADER_LEN, 64, 4, 16, 1).unwrap_err();
+        assert_eq!(err.kind, XzErrorKind::StreamStructure);
+
+        // Oversized index_len in footer must be rejected by max_metadata_bytes
+        // before calling read_vec.
+        let mut fake = built_stream(b"x", CHECK_CRC32, false);
+        let big_body = vec![0_u8; 4096];
+        fake.splice(
+            STREAM_HEADER_LEN as usize..STREAM_HEADER_LEN as usize,
+            big_body,
+        );
+        let footer_off = fake.len() - 12;
+        let backward_stored: u32 = 500; // index_len = 2004 bytes
+        fake[footer_off + 4..footer_off + 8].copy_from_slice(&backward_stored.to_le_bytes());
+        let fcrc = crc32(&fake[footer_off + 4..footer_off + 10]);
+        fake[footer_off..footer_off + 4].copy_from_slice(&fcrc.to_le_bytes());
+        let Err(err) = parse_container(
+            &snapshot(&fake),
+            CHECK_CRC32,
+            4,
+            XzLimits {
+                max_metadata_bytes: 128,
+                max_output_bytes: 1024,
+            },
+        ) else {
+            panic!("expected HeaderLimit for oversized XZ index");
+        };
+        assert_eq!(err.kind, XzErrorKind::HeaderLimit);
+        assert_eq!(err.finding().code, FindingCode::QuotaMetadata);
     }
 }

@@ -35,7 +35,9 @@ use crate::policy::{
     POLICY_FORMAT_TAR_USTAR, Policy, ResourceBudget, hex_sha256, ratio_exceeds,
 };
 use crate::quota::{QuotaError, QuotaState};
-use crate::ratio::derived_tar_ratio_numerator;
+use crate::ratio::{
+    DerivedDecodeCap, MAX_EXCLUDED_TAR_FRAMING, derived_tar_decode_cap, derived_tar_ratio_numerator,
+};
 use crate::sevenz;
 use crate::snapshot::{
     DomainRange, SnapshotDomainId, SnapshotKind, SnapshotSet, SourceSnapshot, TransformGraph,
@@ -927,19 +929,31 @@ fn apply_tar_gzip_with_options(
         OutcomeIdentities::unavailable_for_tar_gzip(source_digest.clone(), profile);
     let mut snapshots = SnapshotSet::from_original(snapshot);
     let mut transforms = TransformGraph::empty();
+    let decode_cap = derived_tar_decode_cap(
+        controls.budget.max_derived_archive_bytes,
+        snapshots.original().len(),
+        controls.budget.max_ratio,
+    );
     let transformed = match gzip::transform_single_member(
         &mut snapshots,
         &mut transforms,
         gzip::GzipLimits {
             max_metadata_bytes: controls.budget.max_metadata_bytes,
-            max_output_bytes: controls.budget.max_derived_archive_bytes,
+            max_output_bytes: decode_cap.limit,
         },
     ) {
         Ok(transformed) => transformed,
         Err(error) => {
-            let axes = gzip_failure_axes(&error);
             let original = snapshots.original();
-            let finding = hint_format_finding(error.into_finding(), original);
+            let (finding, axes) = if error.kind == GzipErrorKind::OutputLimit
+                && let Some(max_ratio) = decode_cap.ratio_bound
+            {
+                early_derived_ratio_failure("gzip", decode_cap, max_ratio, original.len())
+            } else {
+                let axes = gzip_failure_axes(&error);
+                let finding = hint_format_finding(error.into_finding(), original);
+                (finding, axes)
+            };
             let observed_magic = observed_gzip_magic(original);
             return finish(
                 (original.path_owned(), source_digest, original.kind()),
@@ -1128,19 +1142,31 @@ fn apply_tar_zstd_with_options(
         OutcomeIdentities::unavailable_for_tar_zstd(source_digest.clone(), profile);
     let mut snapshots = SnapshotSet::from_original(snapshot);
     let mut transforms = TransformGraph::empty();
+    let decode_cap = derived_tar_decode_cap(
+        controls.budget.max_derived_archive_bytes,
+        snapshots.original().len(),
+        controls.budget.max_ratio,
+    );
     let transformed = match zstd::transform_single_frame(
         &mut snapshots,
         &mut transforms,
         zstd::ZstdLimits {
             max_metadata_bytes: controls.budget.max_metadata_bytes,
-            max_output_bytes: controls.budget.max_derived_archive_bytes,
+            max_output_bytes: decode_cap.limit,
         },
     ) {
         Ok(transformed) => transformed,
         Err(error) => {
-            let axes = zstd_failure_axes(&error);
             let original = snapshots.original();
-            let finding = hint_format_finding(error.into_finding(), original);
+            let (finding, axes) = if error.kind == ZstdErrorKind::OutputLimit
+                && let Some(max_ratio) = decode_cap.ratio_bound
+            {
+                early_derived_ratio_failure("zstd", decode_cap, max_ratio, original.len())
+            } else {
+                let axes = zstd_failure_axes(&error);
+                let finding = hint_format_finding(error.into_finding(), original);
+                (finding, axes)
+            };
             let observed_magic = observed_zstd_magic(original);
             return finish(
                 (original.path_owned(), source_digest, original.kind()),
@@ -1323,19 +1349,31 @@ fn apply_tar_xz_with_options(
     let identities_base = OutcomeIdentities::unavailable_for_tar_xz(source_digest.clone(), profile);
     let mut snapshots = SnapshotSet::from_original(snapshot);
     let mut transforms = TransformGraph::empty();
+    let decode_cap = derived_tar_decode_cap(
+        controls.budget.max_derived_archive_bytes,
+        snapshots.original().len(),
+        controls.budget.max_ratio,
+    );
     let transformed = match xz::transform_single_stream(
         &mut snapshots,
         &mut transforms,
         xz::XzLimits {
             max_metadata_bytes: controls.budget.max_metadata_bytes,
-            max_output_bytes: controls.budget.max_derived_archive_bytes,
+            max_output_bytes: decode_cap.limit,
         },
     ) {
         Ok(transformed) => transformed,
         Err(error) => {
-            let axes = xz_failure_axes(&error);
             let original = snapshots.original();
-            let finding = hint_format_finding(error.into_finding(), original);
+            let (finding, axes) = if error.kind == XzErrorKind::OutputLimit
+                && let Some(max_ratio) = decode_cap.ratio_bound
+            {
+                early_derived_ratio_failure("xz", decode_cap, max_ratio, original.len())
+            } else {
+                let axes = xz_failure_axes(&error);
+                let finding = hint_format_finding(error.into_finding(), original);
+                (finding, axes)
+            };
             let observed_magic = observed_xz_magic(original);
             return finish(
                 (original.path_owned(), source_digest, original.kind()),
@@ -1565,19 +1603,31 @@ fn apply_tar_bzip2_with_options(
         OutcomeIdentities::unavailable_for_tar_bzip2(source_digest.clone(), profile);
     let mut snapshots = SnapshotSet::from_original(snapshot);
     let mut transforms = TransformGraph::empty();
+    let decode_cap = derived_tar_decode_cap(
+        controls.budget.max_derived_archive_bytes,
+        snapshots.original().len(),
+        controls.budget.max_ratio,
+    );
     let transformed = match bzip2::transform_single_stream(
         &mut snapshots,
         &mut transforms,
         bzip2::Bzip2Limits {
             max_metadata_bytes: controls.budget.max_metadata_bytes,
-            max_output_bytes: controls.budget.max_derived_archive_bytes,
+            max_output_bytes: decode_cap.limit,
         },
     ) {
         Ok(transformed) => transformed,
         Err(error) => {
-            let axes = bzip2_failure_axes(&error);
             let original = snapshots.original();
-            let finding = hint_format_finding(error.into_finding(), original);
+            let (finding, axes) = if error.kind == Bzip2ErrorKind::OutputLimit
+                && let Some(max_ratio) = decode_cap.ratio_bound
+            {
+                early_derived_ratio_failure("bzip2", decode_cap, max_ratio, original.len())
+            } else {
+                let axes = bzip2_failure_axes(&error);
+                let finding = hint_format_finding(error.into_finding(), original);
+                (finding, axes)
+            };
             let observed_magic = observed_bzip2_magic(original);
             return finish(
                 (original.path_owned(), source_digest, original.kind()),
@@ -2125,6 +2175,31 @@ fn ustar_wrapper_class(profile: &TarPlanProfile) -> TarWrapperClass {
     }
 }
 
+fn early_derived_ratio_failure(
+    codec: &'static str,
+    decode_cap: DerivedDecodeCap,
+    max_ratio: u64,
+    source_len: u64,
+) -> (Finding, SemanticAxes) {
+    let min_numerator = decode_cap
+        .limit
+        .saturating_sub(MAX_EXCLUDED_TAR_FRAMING)
+        .saturating_add(1);
+    let finding = Finding::error(
+        FindingCode::QuotaRatio,
+        format!(
+            "derived {codec} output {min_numerator}:{source_len} exceeds {max_ratio}:1 (stopped early during decode at {} bytes)",
+            decode_cap.limit,
+        ),
+    );
+    let axes = SemanticAxes::structure_stop(
+        InterpretationStatus::Interpreted,
+        AdmissionStatus::Denied,
+        &finding,
+    );
+    (finding, axes)
+}
+
 fn derived_numerator(
     decoded_len: u64,
     covering: Option<&TarArchiveCovering>,
@@ -2292,6 +2367,13 @@ struct PreparedTarName {
 }
 
 fn prepare_tar_member_name(name: &str, is_dir: bool) -> PreparedTarName {
+    if name.starts_with('/') {
+        return PreparedTarName {
+            name: name.to_owned(),
+            actions: Vec::new(),
+            archive_root: false,
+        };
+    }
     let mut actions = Vec::new();
     let stripped = if is_dir {
         match name.strip_suffix('/') {
@@ -2308,7 +2390,7 @@ fn prepare_tar_member_name(name: &str, is_dir: bool) -> PreparedTarName {
     while let Some(next) = rest.strip_prefix("./") {
         rest = next;
     }
-    if is_dir && (rest.is_empty() || rest == ".") {
+    if is_dir && rest == "." {
         return PreparedTarName {
             name: String::new(),
             actions,
@@ -4229,8 +4311,13 @@ fn audit_tar_xz_composite(
 
     let mut cursor = 0_u64;
     for block in &wrapper.blocks {
-        let decoded = derived.read_vec(cursor, block.uncompressed_len)?;
-        if !crate::xz::check_matches(wrapper.check_id, &decoded, &block.check_value) {
+        if !crate::xz::check_range_matches(
+            wrapper.check_id,
+            derived,
+            cursor,
+            block.uncompressed_len,
+            &block.check_value,
+        )? {
             return Err(ready_inconsistent(
                 "an xz block check does not match the terminal derived TAR snapshot",
             ));

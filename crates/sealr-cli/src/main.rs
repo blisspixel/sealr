@@ -1,7 +1,7 @@
 mod machine;
 
 use std::fs::File;
-use std::io::{self, IsTerminal, Write};
+use std::io::{self, IsTerminal, Read, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
@@ -550,7 +550,17 @@ fn load_policy(path: &Path) -> Result<Policy, SetupFailure> {
             finding_code,
             detail,
         };
-    let metadata = match std::fs::metadata(path) {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) => {
+            return Err(refuse(
+                "policy.unreadable",
+                None,
+                format!("policy file {} was not readable: {error}", path.display()),
+            ));
+        }
+    };
+    let metadata = match file.metadata() {
         Ok(metadata) => metadata,
         Err(error) => {
             return Err(refuse(
@@ -560,6 +570,13 @@ fn load_policy(path: &Path) -> Result<Policy, SetupFailure> {
             ));
         }
     };
+    if !metadata.is_file() {
+        return Err(refuse(
+            "policy.unreadable",
+            None,
+            format!("policy path {} is not a regular file", path.display()),
+        ));
+    }
     if metadata.len() > MAX_POLICY_BYTES {
         return Err(refuse(
             "policy.too_large",
@@ -571,16 +588,24 @@ fn load_policy(path: &Path) -> Result<Policy, SetupFailure> {
             ),
         ));
     }
-    let bytes = match std::fs::read(path) {
-        Ok(bytes) => bytes,
-        Err(error) => {
-            return Err(refuse(
-                "policy.unreadable",
-                None,
-                format!("policy file {} was not readable: {error}", path.display()),
-            ));
-        }
-    };
+    let mut bytes = Vec::new();
+    if let Err(error) = file.take(MAX_POLICY_BYTES + 1).read_to_end(&mut bytes) {
+        return Err(refuse(
+            "policy.unreadable",
+            None,
+            format!("policy file {} was not readable: {error}", path.display()),
+        ));
+    }
+    if bytes.len() as u64 > MAX_POLICY_BYTES {
+        return Err(refuse(
+            "policy.too_large",
+            None,
+            format!(
+                "policy file {} exceeds the {MAX_POLICY_BYTES}-byte bound",
+                path.display()
+            ),
+        ));
+    }
     let document: PolicyDocumentV12 = match serde_json::from_slice(&bytes) {
         Ok(document) => document,
         Err(error) => {

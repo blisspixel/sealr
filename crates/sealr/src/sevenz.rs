@@ -337,19 +337,22 @@ pub(crate) fn parse_copy_portable_v1(
         len: header_start - SIGNATURE_HEADER_LEN,
     };
 
-    // Verify every declared CRC that Sealr can check directly.
+    // Verify every declared CRC that Sealr can check directly, streaming in
+    // fixed chunks and computing one pass when both pack and folder CRCs exist.
     for folder in &folders {
-        if let Some(declared) = folder.pack_crc {
-            let bytes = source.read_vec(folder.pack_stream.offset, folder.pack_stream.len)?;
-            if crc32(&bytes) != declared {
-                return Err(crc_mismatch("a 7z pack-stream CRC32 does not match"));
-            }
+        if folder.pack_crc.is_none() && folder.folder_crc.is_none() {
+            continue;
         }
-        if let Some(declared) = folder.folder_crc {
-            let bytes = source.read_vec(folder.pack_stream.offset, folder.pack_stream.len)?;
-            if crc32(&bytes) != declared {
-                return Err(crc_mismatch("a 7z folder CRC32 does not match"));
-            }
+        let actual = source.crc32_range(folder.pack_stream.offset, folder.pack_stream.len)?;
+        if let Some(declared) = folder.pack_crc
+            && actual != declared
+        {
+            return Err(crc_mismatch("a 7z pack-stream CRC32 does not match"));
+        }
+        if let Some(declared) = folder.folder_crc
+            && actual != declared
+        {
+            return Err(crc_mismatch("a 7z folder CRC32 does not match"));
         }
     }
 
@@ -578,8 +581,30 @@ impl HeaderReader<'_> {
     fn digests(&mut self, count: usize, what: &str) -> Result<Vec<Option<u32>>, Finding> {
         let all_defined = self.byte(what)?;
         let defined = match all_defined {
-            0 => self.bit_vector(count, what)?,
-            1 => vec![true; count],
+            0 => {
+                let bits = self.bit_vector(count, what)?;
+                let present = bits.iter().filter(|bit| **bit).count();
+                if present
+                    .checked_mul(4)
+                    .is_none_or(|needed| needed > self.remaining())
+                {
+                    return Err(structure(format!(
+                        "7z {what} requires more bytes than remain in the header"
+                    )));
+                }
+                bits
+            }
+            1 => {
+                if count
+                    .checked_mul(4)
+                    .is_none_or(|needed| needed > self.remaining())
+                {
+                    return Err(structure(format!(
+                        "7z {what} requires more bytes than remain in the header"
+                    )));
+                }
+                vec![true; count]
+            }
             other => {
                 return Err(structure(format!(
                     "7z {what} AllAreDefined byte {other:#04x} is not 0 or 1"
@@ -727,14 +752,26 @@ fn parse_streams_info(reader: &mut HeaderReader<'_>) -> Result<StreamsInfo, Find
         let mut property = reader.number("substreams property")?;
         if property == K_NUM_UNPACK_STREAM {
             substream_counts.clear();
+            let mut total_substreams = 0_usize;
             for _ in 0..num_folders {
                 let count = reader.bounded_count("substream count")?;
+                total_substreams = total_substreams
+                    .checked_add(count)
+                    .filter(|total| *total <= reader.remaining())
+                    .ok_or_else(|| {
+                        structure("7z total substream count exceeds remaining header bytes")
+                    })?;
                 substream_counts.push(count);
             }
             property = reader.number("substreams property")?;
         }
         if property == K_SIZE {
             for (folder_index, count) in substream_counts.iter().enumerate() {
+                if count.saturating_sub(1) > reader.remaining() {
+                    return Err(structure(
+                        "7z substream sizes exceed remaining header bytes",
+                    ));
+                }
                 let mut sizes = Vec::with_capacity(*count);
                 let mut consumed = 0_u64;
                 for _ in 0..count.saturating_sub(1) {
@@ -764,7 +801,9 @@ fn parse_streams_info(reader: &mut HeaderReader<'_>) -> Result<StreamsInfo, Find
                 if *count == 1 && folder_crcs[folder_index].is_some() {
                     continue;
                 }
-                unknown += *count;
+                unknown = unknown
+                    .checked_add(*count)
+                    .ok_or_else(|| structure("7z substream digest count overflowed usize"))?;
             }
             substream_digest_values = Some(reader.digests(unknown, "substream digests")?);
             property = reader.number("substreams property")?;
@@ -1378,5 +1417,119 @@ mod tests {
         source[28..32].copy_from_slice(&next.to_le_bytes());
         let start = crc32(&source[12..32]);
         source[8..12].copy_from_slice(&start.to_le_bytes());
+    }
+
+    #[test]
+    fn pack_and_folder_crcs_stream_in_a_single_bounded_pass() {
+        let payload = vec![0x5a_u8; 140 * 1024];
+        let payload_crc = crc32(&payload);
+        let name_utf16: Vec<u8> = "big.bin\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let mut header = vec![
+            K_HEADER as u8,
+            K_MAIN_STREAMS as u8,
+            // PackInfo with pack_crc
+            K_PACK_INFO as u8,
+            0x00, // pack_pos = 0
+            0x01, // num_pack_streams = 1
+            K_SIZE as u8,
+        ];
+        push_7z_uint64(&mut header, payload.len() as u64);
+        header.push(K_CRC as u8);
+        header.push(0x01); // all_defined
+        header.extend_from_slice(&payload_crc.to_le_bytes());
+        header.push(K_END as u8);
+        // UnpackInfo with Copy coder + folder_crc
+        header.push(K_UNPACK_INFO as u8);
+        header.push(K_FOLDER as u8);
+        header.push(0x01); // num_folders = 1
+        header.push(0x00); // external = 0
+        header.push(0x01); // num_coders = 1
+        header.push(0x01); // flags: id_size=1, simple Copy
+        header.push(0x00); // method id = [0x00] (Copy)
+        header.push(K_CODERS_UNPACK_SIZE as u8);
+        push_7z_uint64(&mut header, payload.len() as u64);
+        header.push(K_CRC as u8);
+        header.push(0x01); // all_defined
+        header.extend_from_slice(&payload_crc.to_le_bytes());
+        header.push(K_END as u8);
+        // End MainStreamsInfo
+        header.push(K_END as u8);
+        // FilesInfo with 1 file
+        header.push(K_FILES_INFO as u8);
+        header.push(0x01);
+        header.push(K_NAME as u8);
+        push_7z_uint64(&mut header, (1 + name_utf16.len()) as u64);
+        header.push(0x00); // external = 0
+        header.extend_from_slice(&name_utf16);
+        header.push(K_END as u8);
+        header.push(K_END as u8);
+
+        let mut archive = Vec::with_capacity(32 + payload.len() + header.len());
+        archive.extend_from_slice(&SIGNATURE);
+        archive.extend_from_slice(&[0x00, 0x04]);
+        archive.extend_from_slice(&[0_u8; 4]); // start header crc placeholder
+        archive.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        archive.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        archive.extend_from_slice(&crc32(&header).to_le_bytes());
+        let start_crc = crc32(&archive[12..32]);
+        archive[8..12].copy_from_slice(&start_crc.to_le_bytes());
+        archive.extend_from_slice(&payload);
+        archive.extend_from_slice(&header);
+
+        crate::snapshot::reset_test_read_ranges();
+        let parsed = parse(&archive).expect("copy 7z with both pack and folder crc parses");
+        assert_eq!(parsed.folders.len(), 1);
+        assert_eq!(parsed.folders[0].pack_crc, Some(payload_crc));
+        assert_eq!(parsed.folders[0].folder_crc, Some(payload_crc));
+
+        let payload_start = SIGNATURE_HEADER_LEN;
+        let payload_end = payload_start + payload.len() as u64;
+        let payload_reads: Vec<(u64, u64)> = crate::snapshot::test_read_ranges()
+            .into_iter()
+            .filter(|(offset, _)| *offset >= payload_start && *offset < payload_end)
+            .collect();
+        assert!(!payload_reads.is_empty());
+        let total_read: u64 = payload_reads.iter().map(|(_, len)| *len).sum();
+        assert_eq!(
+            total_read,
+            payload.len() as u64,
+            "pack and folder CRCs must share one streaming pass"
+        );
+        for (_, len) in payload_reads {
+            assert!(
+                len <= 64 * 1024,
+                "single read of {len} bytes exceeded 64 KiB"
+            );
+        }
+    }
+
+    fn push_7z_uint64(out: &mut Vec<u8>, value: u64) {
+        if value < 0x80 {
+            out.push(value as u8);
+        } else if value < (1 << 14) {
+            out.push(0x80 | ((value >> 8) as u8));
+            out.push((value & 0xff) as u8);
+        } else if value < (1 << 21) {
+            out.push(0xc0 | ((value >> 16) as u8));
+            out.push((value & 0xff) as u8);
+            out.push(((value >> 8) & 0xff) as u8);
+        } else {
+            out.push(0xff);
+            out.extend_from_slice(&value.to_le_bytes());
+        }
+    }
+
+    #[test]
+    fn header_digests_reject_count_exceeding_remaining_bytes_before_allocating() {
+        let bytes = [0x01_u8, 0x00, 0x00, 0x00]; // all_defined=1, only 3 bytes remain
+        let mut reader = HeaderReader {
+            bytes: &bytes,
+            pos: 0,
+        };
+        let err = reader.digests(1_000_000, "test digests").unwrap_err();
+        assert_eq!(err.code, FindingCode::SevenZInvalidStructure);
     }
 }

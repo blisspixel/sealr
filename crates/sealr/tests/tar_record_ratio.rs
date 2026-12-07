@@ -262,14 +262,64 @@ fn real_high_ratio_payloads_and_extra_zero_records_stay_rejected() {
     );
     assert!(matches!(outcome.admission, AdmissionStatus::Denied));
     let finding = ratio_finding(&outcome);
-    let numerator = charged_numerator(&finding.detail);
     assert!(
-        numerator > 256 * 1024,
-        "member payload stays charged, numerator {numerator}, detail {}",
+        finding.detail.contains("stopped early during decode"),
+        "expected early decode stop for high-ratio bomb, got {}",
         finding.detail
     );
-    assert!(numerator + 10_240 >= member.len() as u64);
+    let numerator = charged_numerator(&finding.detail);
+    assert!(
+        numerator > (wrapped.len() as u64) * 100 && numerator < member.len() as u64,
+        "early stop bounds decoded work while proving >100:1 ratio, detail {}",
+        finding.detail
+    );
     assert_eq!(outcome.view.findings.len(), 1);
+
+    // When a member's decoded length fits inside the pre-decode cap (ratio just
+    // above max_ratio), full post-decode accounting keeps member payload bytes
+    // charged in the numerator.
+    let mut moderate_body = Vec::with_capacity(24 * 1024);
+    let mut prng: u32 = 0x1234_5678;
+    for _ in 0..(24 * 1024_usize) {
+        prng ^= prng << 13;
+        prng ^= prng >> 17;
+        prng ^= prng << 5;
+        moderate_body.push((prng & 0xff) as u8);
+    }
+    let moderate_member = pad_record(finish_tar(ustar_entry(
+        "moderate.bin",
+        &moderate_body,
+        b'0',
+        "",
+    )));
+    let moderate_wrapped = gzip_bytes(&moderate_member);
+    let mut tight_member_policy = Policy::default_v4();
+    tight_member_policy.max_ratio = Some(1);
+    let moderate_outcome = inspect(
+        &moderate_wrapped,
+        "moderate.tar.gz",
+        &tight_member_policy,
+        &gzip_ustar_options(),
+        None,
+    );
+    assert!(matches!(
+        moderate_outcome.admission,
+        AdmissionStatus::Denied
+    ));
+    let moderate_finding = ratio_finding(&moderate_outcome);
+    assert!(
+        !moderate_finding.detail.contains("stopped early"),
+        "expected post-decode exact numerator, got {}",
+        moderate_finding.detail
+    );
+    let moderate_numerator = charged_numerator(&moderate_finding.detail);
+    assert!(
+        moderate_numerator > 24 * 1024,
+        "member payload stays charged, numerator {moderate_numerator}, detail {}",
+        moderate_finding.detail
+    );
+    assert!(moderate_numerator + 10_240 >= moderate_member.len() as u64);
+    assert_eq!(moderate_outcome.view.findings.len(), 1);
 
     let tiny = pad_record(finish_tar(ustar_entry("a.txt", b"hi", b'0', "")));
     let admitted = inspect(
@@ -291,11 +341,30 @@ fn real_high_ratio_payloads_and_extra_zero_records_stay_rejected() {
         None,
     );
     let tail = ratio_finding(&rejected);
-    let tail_numerator = charged_numerator(&tail.detail);
     assert!(
-        tail_numerator > 20 * 10_240,
-        "zeros past the terminator record stay charged: {}",
+        tail.detail.contains("stopped early during decode"),
+        "trailing zero-record bomb stops early during decode: {}",
         tail.detail
+    );
+    assert_eq!(rejected.view.findings.len(), 1);
+
+    // Extra zero record past the terminator that completes decode stays charged.
+    let mut two_records = tiny.clone();
+    two_records.extend(std::iter::repeat_n(0_u8, 10_240));
+    let two_records_gz = gzip_bytes(&two_records);
+    let tail_post = inspect(
+        &two_records_gz,
+        "two-records.tar.gz",
+        &Policy::default_v4(),
+        &gzip_ustar_options(),
+        None,
+    );
+    let tail_post_finding = ratio_finding(&tail_post);
+    let tail_post_numerator = charged_numerator(&tail_post_finding.detail);
+    assert!(
+        tail_post_numerator > 10_240,
+        "zeros past the terminator record stay charged: {}",
+        tail_post_finding.detail
     );
 
     let unstructured = gzip_bytes(&vec![0_u8; 100_000]);
@@ -307,7 +376,11 @@ fn real_high_ratio_payloads_and_extra_zero_records_stay_rejected() {
         None,
     );
     let full = ratio_finding(&garbage);
-    assert_eq!(charged_numerator(&full.detail), 100_000);
+    assert!(
+        full.detail.contains("stopped early during decode"),
+        "unstructured zero bomb stops early during decode: {}",
+        full.detail
+    );
     assert_eq!(garbage.view.findings.len(), 1);
 }
 
@@ -566,6 +639,82 @@ fn zip_dot_slash_and_filename_do_not_become_a_tar_hint() {
         named_zip.view.findings.first().map(|finding| finding.code),
         Some(FindingCode::FormatUnsupported)
     );
+}
+
+#[test]
+fn tar_root_slash_and_double_slash_are_rejected_and_gnu_dot_slash_dir_audits_cleanly() {
+    use sealr::TarGnuLongNameInterpretationProfile;
+
+    let abs_root = finish_tar(ustar_entry("/", &[], b'5', ""));
+    let abs_outcome = inspect(
+        &abs_root,
+        "abs-root.tar",
+        &Policy::default_v4(),
+        &ApplyOptions::new()
+            .with_tar_interpretation_profile(TarInterpretationProfile::UstarPortableV1),
+        None,
+    );
+    assert!(matches!(abs_outcome.admission, AdmissionStatus::Denied));
+    assert!(
+        abs_outcome
+            .view
+            .findings
+            .iter()
+            .any(|f| f.code == FindingCode::PathAbsolute),
+        "expected PathAbsolute for TAR \"/\" dir, got {:?}",
+        abs_outcome.view.findings
+    );
+
+    let double_slash = finish_tar(ustar_entry(".//", &[], b'5', ""));
+    let double_outcome = inspect(
+        &double_slash,
+        "double-slash.tar",
+        &Policy::default_v4(),
+        &ApplyOptions::new()
+            .with_tar_interpretation_profile(TarInterpretationProfile::UstarPortableV1),
+        None,
+    );
+    assert!(matches!(double_outcome.admission, AdmissionStatus::Denied));
+    assert!(
+        double_outcome
+            .view
+            .findings
+            .iter()
+            .any(|f| f.code == FindingCode::PathEmpty),
+        "expected PathEmpty for TAR \".//\" dir, got {:?}",
+        double_outcome.view.findings
+    );
+
+    // Old-GNU TAR with "./dir/" and "./dir/file.txt" must pass covering audit.
+    let mut gnu_dir = ustar_entry("./dir/", &[], b'5', "");
+    gnu_dir[257..265].copy_from_slice(b"ustar  \0");
+    gnu_dir[148..156].fill(b' ');
+    let sum: u32 = gnu_dir[..512].iter().map(|b| u32::from(*b)).sum();
+    gnu_dir[148..154].copy_from_slice(format!("{sum:06o}").as_bytes());
+    gnu_dir[154] = 0;
+    gnu_dir[155] = b' ';
+
+    let mut gnu_file = ustar_entry("./dir/file.txt", b"ok", b'0', "");
+    gnu_file[257..265].copy_from_slice(b"ustar  \0");
+    gnu_file[148..156].fill(b' ');
+    let sum: u32 = gnu_file[..512].iter().map(|b| u32::from(*b)).sum();
+    gnu_file[148..154].copy_from_slice(format!("{sum:06o}").as_bytes());
+    gnu_file[154] = 0;
+    gnu_file[155] = b' ';
+
+    let mut gnu_tar = gnu_dir;
+    gnu_tar.extend_from_slice(&gnu_file);
+    let gnu_tar = finish_tar(gnu_tar);
+    let gnu_outcome = inspect(
+        &gnu_tar,
+        "gnu-dotslash.tar",
+        &Policy::default_v6(),
+        &ApplyOptions::new().with_tar_gnu_longname_interpretation_profile(
+            TarGnuLongNameInterpretationProfile::PortableV1,
+        ),
+        None,
+    );
+    assert_admitted(&gnu_outcome, "gnu ./dir/ covering audit");
 }
 
 fn temp_parent(label: &str) -> PathBuf {

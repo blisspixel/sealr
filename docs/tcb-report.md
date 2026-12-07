@@ -14,13 +14,13 @@ pwsh -NoProfile -File scripts/generate_tcb_report.ps1
 
 | Measurement | Value |
 |---|---|
-| Runtime Rust lines (crates/sealr/src) | 47373 |
-| In-crate test lines | 20419 |
+| Runtime Rust lines (crates/sealr/src) | 47663 |
+| In-crate test lines | 20660 |
 | `unsafe` uses in runtime code | 57 |
 | `unsafe` uses in test code | 13 |
 | `extern "C"` blocks in runtime code | 1 |
-| Panic sites in runtime code (`.unwrap(`, `.expect(`, `panic!(`, `unreachable!(`) | 315 |
-| Panic sites in test code | 1469 |
+| Panic sites in runtime code (`.unwrap(`, `.expect(`, `panic!(`, `unreachable!(`) | 317 |
+| Panic sites in test code | 1472 |
 
 ## Unsafe code
 
@@ -37,9 +37,9 @@ The parsing, verification, and identity path — every module that interprets un
 
 | Pattern | Runtime | Test |
 |---|---|---|
-| `.unwrap(` | 150 | 1308 |
-| `.expect(` | 136 | 108 |
-| `panic!(` | 17 | 50 |
+| `.unwrap(` | 150 | 1309 |
+| `.expect(` | 138 | 109 |
+| `panic!(` | 17 | 51 |
 | `unreachable!(` | 12 | 3 |
 
 Runtime panic sites are not admission verdicts: a panic can never admit an archive, only abort the process. They remain measured here because each one is a denial-of-service question an auditor must be able to enumerate.
@@ -56,9 +56,9 @@ These figures restate the pinned dependency contract at `tests/dependency-contra
 
 Pinned graph digests:
 
-- `aarch64-apple-darwin`: `8c2308999142c406944e8840e07ba3fff5c30d1b3dfd4a8f88ec36536fd93dd6`
-- `x86_64-pc-windows-msvc`: `682a4bb8f2743c1c355a9a9d24c06e90584365c33b855385a5dfad16543dca22`
-- `x86_64-unknown-linux-gnu`: `db15715f784165dfe5b97205c2c912bde7ae10914ec1eb14d35048a4ba771e29`
+- `aarch64-apple-darwin`: `0385c24a8201d9e2701e9151803d5c3ac0df4f9912d2fd545eb7c52cfa4272e8`
+- `x86_64-pc-windows-msvc`: `f6def2cbbf83e49b77bd6f7a2490eda274d711518ac3851c37c99ab5e4f5fd93`
+- `x86_64-unknown-linux-gnu`: `c1c290b9f97a6c0d4bd605a987445d301470cb2d8a1eb93dd27cbda186e2a305`
 
 ## Conditionally compiled modules
 
@@ -79,10 +79,10 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 
 | File | Runtime lines | Test lines | Runtime `unsafe` | Runtime panic sites |
 |---|---|---|---|---|
-| `crates/sealr/src/apply.rs` | 5714 | 2783 | 0 | 53 |
+| `crates/sealr/src/apply.rs` | 5801 | 2783 | 0 | 53 |
 | `crates/sealr/src/bzip2.rs` | 892 | 205 | 0 | 3 |
 | `crates/sealr/src/canonical_json.rs` | 175 | 133 | 0 | 0 |
-| `crates/sealr/src/covering.rs` | 3182 | 1084 | 0 | 11 |
+| `crates/sealr/src/covering.rs` | 3190 | 1084 | 0 | 11 |
 | `crates/sealr/src/deflate.rs` | 94 | 75 | 0 | 0 |
 | `crates/sealr/src/findings.rs` | 336 | 142 | 0 | 0 |
 | `crates/sealr/src/gzip.rs` | 1092 | 380 | 0 | 13 |
@@ -99,7 +99,7 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/phase_trace.rs` | 144 | 76 | 0 | 0 |
 | `crates/sealr/src/policy.rs` | 1175 | 894 | 0 | 1 |
 | `crates/sealr/src/quota.rs` | 82 | 51 | 0 | 0 |
-| `crates/sealr/src/ratio.rs` | 75 | 99 | 0 | 0 |
+| `crates/sealr/src/ratio.rs` | 152 | 135 | 0 | 0 |
 | `crates/sealr/src/semantic_record.rs` | 4711 | 4032 | 0 | 45 |
 | `crates/sealr/src/semantic_record/executor.rs` | 498 | 0 | 0 | 0 |
 | `crates/sealr/src/semantic_record/member_read.rs` | 383 | 0 | 0 | 0 |
@@ -107,8 +107,8 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/semantic_record/retained_content.rs` | 382 | 0 | 0 | 0 |
 | `crates/sealr/src/semantic_record/worker_lab.rs` | 1026 | 625 | 0 | 0 |
 | `crates/sealr/src/semantic_record/worker_runtime.rs` | 797 | 554 | 0 | 0 |
-| `crates/sealr/src/sevenz.rs` | 1109 | 273 | 0 | 10 |
-| `crates/sealr/src/snapshot.rs` | 1414 | 664 | 0 | 6 |
+| `crates/sealr/src/sevenz.rs` | 1148 | 387 | 0 | 10 |
+| `crates/sealr/src/snapshot.rs` | 1457 | 664 | 0 | 8 |
 | `crates/sealr/src/stage_witness.rs` | 221 | 151 | 0 | 0 |
 | `crates/sealr/src/supervised.rs` | 642 | 0 | 0 | 5 |
 | `crates/sealr/src/supervised/linux.rs` | 1693 | 0 | 4 | 4 |
@@ -128,6 +128,6 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/worker_protocol/linux.rs` | 390 | 263 | 9 | 0 |
 | `crates/sealr/src/worker_protocol/mod.rs` | 15 | 0 | 0 | 0 |
 | `crates/sealr/src/worker_protocol/sealed.rs` | 254 | 132 | 0 | 2 |
-| `crates/sealr/src/xz.rs` | 1095 | 364 | 0 | 2 |
+| `crates/sealr/src/xz.rs` | 1131 | 455 | 0 | 2 |
 | `crates/sealr/src/zip.rs` | 2230 | 1303 | 0 | 84 |
 | `crates/sealr/src/zstd.rs` | 704 | 369 | 0 | 3 |
