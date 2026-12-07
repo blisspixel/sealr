@@ -1881,9 +1881,16 @@ fn validate_directory_metadata(
         .on(name));
     }
     if name_is_directory && (compressed_size != 0 || uncompressed_size != 0) {
-        return Err(
-            Finding::error(FindingCode::ZipDiffA4Dir, "directory with nonzero size").on(name),
-        );
+        let detail = if uncompressed_size == 0 {
+            format!(
+                "directory entry has compressed size {compressed_size}, uncompressed size 0, method {method}; directories must use Store with zero sizes"
+            )
+        } else {
+            format!(
+                "directory with nonzero size (compressed {compressed_size}, uncompressed {uncompressed_size}, method {method})"
+            )
+        };
+        return Err(Finding::error(FindingCode::ZipDiffA4Dir, detail).on(name));
     }
     if name_is_directory && (method != 0 || crc != 0) {
         return Err(Finding::error(
@@ -3529,5 +3536,25 @@ mod tests {
                 "extra field 0x{id:04x}"
             );
         }
+    }
+
+    #[test]
+    fn deflated_empty_directory_reports_sizes_and_method() {
+        let finding = validate_directory_metadata("dir/", 0x0314, 0x41ed_0010, 8, 0, 2, 0)
+            .expect_err("deflated empty directory must be refused");
+        assert_eq!(finding.code, FindingCode::ZipDiffA4Dir);
+        assert_eq!(finding.member.as_deref(), Some("dir/"));
+        assert_eq!(
+            finding.detail,
+            "directory entry has compressed size 2, uncompressed size 0, method 8; directories must use Store with zero sizes"
+        );
+
+        let nonzero = validate_directory_metadata("dir/", 0x0314, 0x41ed_0010, 0, 0, 4, 4)
+            .expect_err("directory with nonzero uncompressed payload must be refused");
+        assert_eq!(nonzero.code, FindingCode::ZipDiffA4Dir);
+        assert_eq!(
+            nonzero.detail,
+            "directory with nonzero size (compressed 4, uncompressed 4, method 0)"
+        );
     }
 }

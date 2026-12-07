@@ -289,7 +289,7 @@ pub(crate) fn checksum_field_detail(field: &[u8]) -> &'static str {
         && field[..7].iter().all(|byte| matches!(byte, b'0'..=b'7'))
         && field[7] == 0
     {
-        "checksum field must be six octal digits followed by NUL and space (observed 7-digit checksum, as written by git archive and npm)"
+        "checksum field must be six octal digits followed by NUL and space (observed 7-digit checksum, as written by git archive, npm, and maturin)"
     } else {
         "checksum field must be six octal digits followed by NUL and space"
     }

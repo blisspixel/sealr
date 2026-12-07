@@ -881,6 +881,16 @@ fn refusal_clause(color: bool, verdict: &str, finding: &Finding, finding_count: 
         text.push_str(" (");
         text.push_str(&paint_span(color, "2", &terminal_text(&finding.detail)));
         text.push(')');
+        if finding.code == FindingCode::TarFeatureUnsupported
+            && finding.detail.starts_with("pax keyword ")
+            && finding
+                .detail
+                .ends_with(" is outside the closed path/size profile")
+        {
+            text.push_str(
+                ". Rebuild with tar --format=ustar, or delete atime, ctime, and mtime (see docs/getting-started.md)",
+            );
+        }
     }
     append_more(&mut text, finding_count);
     text
@@ -1191,6 +1201,15 @@ mod tests {
         assert_eq!(
             line(2, false, 0, &[sibling], None, None, true, false),
             "rejected: tar.feature_unsupported member link (PAX extended header). Try: --format tar-gzip-pax\n"
+        );
+
+        let pax_keyword = Finding::error(
+            FindingCode::TarFeatureUnsupported,
+            "pax keyword mtime is outside the closed path/size profile",
+        );
+        assert_eq!(
+            line(2, false, 0, &[pax_keyword], None, None, true, false),
+            "rejected: tar.feature_unsupported (pax keyword mtime is outside the closed path/size profile). Rebuild with tar --format=ustar, or delete atime, ctime, and mtime (see docs/getting-started.md)\n"
         );
 
         let path = Finding::error(FindingCode::PathDotDot, "parent component").on("./../x");
