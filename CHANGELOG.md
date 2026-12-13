@@ -9,6 +9,7 @@ The project is in initial development. Compatibility may change between preview 
 ### Security
 
 - Updated the Poetry test controller to filelock 4.3.0 and verified the 244553-byte wheel. Runtime dependencies are unchanged.
+- Refreshed Serde, serde_core and serde_derive to 1.0.230 across the workspace, fuzz tests and consumer fixtures after 1.0.229 was yanked.
 
 ### Added
 
