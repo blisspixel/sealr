@@ -6,6 +6,10 @@ The project is in initial development. Compatibility may change between preview 
 
 ## [Unreleased]
 
+### Security
+
+- Updated the Poetry test controller to filelock 4.3.0 and verified the 244553-byte wheel. Runtime dependencies are unchanged.
+
 ### Added
 
 - `sealr.publication-crash.v1` records process death at the no-replace rename. A test-only exit immediately before the rename leaves the destination name absent. The stage still contains the audited tree. If a retention file was written, `recover_abandoned_stage` removes only that stage. A same-shaped lookalike and an unrelated neighbor stay. A test-only exit immediately after the rename, before the stage handle is dropped, before destination-parent sync, and before retention discard, leaves the published tree in place. The recorded stage component is gone. Recovery opens that absent component, fails with `materialize.io`, and does not remove the destination. The before-publication test uses `Policy::default_v1()`. The after-publication test uses `Policy::default_v12()` with `Durability::DirectorySync`. There is no new policy field, receipt string, worker byte, or CLI flag. `FlushOnly`, `MemberSync`, and `DirectorySync` are unchanged. This is not power-loss durability. The contract is [docs/publication-crash.md](docs/publication-crash.md).
