@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-11-02.
+Updated 2026-12-13.
 
 Sealr's product is the boundary:
 
@@ -70,7 +70,7 @@ Done means each additional lifecycle guarantee has a versioned contract and repr
 
 Accumulate genuine scheduled history using the [promotion contract](docs/assurance-promotion.md) and replay tools. The September 13 snapshot leaves every category ineligible and unpromoted under the unchanged ten-distinct-commit rule. Coverage and mutation remain discovery-only. A saved report cannot itself authorize promotion.
 
-The open Dependabot alerts are closed by one closure: `zip` 9.2.2 in the workspace and both downstream consumer lockfiles, with the cargo-deny ignores for the extract-only advisories removed, and the Poetry 2.4.2 fixture refreshed to certifi 2026.10.23, filelock 4.2.7, msgpack 1.2.4, urllib3 2.8.0, and virtualenv 21.15.2. Poetry itself, Poetry Core, installer, and pip stay pinned. The runtime dependency closure is unchanged.
+The dependency baseline includes `zip` 9.2.2 in the workspace and both downstream consumer lockfiles, with the cargo-deny ignores for the extract-only advisories removed, and the Poetry 2.4.2 fixture refreshed to certifi 2026.10.23, filelock 4.3.0, msgpack 1.2.4, urllib3 2.8.0, and virtualenv 21.15.2. Poetry itself, Poetry Core, installer, and pip stay pinned. The Serde 1.0.230 refresh changes graph digests but keeps the same package counts on all three targets.
 
 The flate2, lzma, and CRC changes exposed by partial maintenance PRs 121 and 122 are one coordinated update. Root, fuzz, and both extracted-package consumer lockfiles resolve `flate2` 1.1.10, exact `lzma-rust2` 0.25.0 (`std` and `xz` only), and `crc32fast` 1.5.4. `verification/kani` does not resolve those crates, so its lock is unchanged. Dependency, license, and TCB evidence match the resolved graph. Runtime package counts stay 54, 60, and 56: `adler2` and `miniz_oxide` left the lockfile and were not reachable from the Sealr runtime root. A split lockfile update still fails the contract gates.
 

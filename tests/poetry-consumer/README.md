@@ -13,6 +13,9 @@ artifact. Required CI downloads only hash-pinned wheels, verifies the exact
 file set, installs the controller without dependency resolution, and requires
 `pip check` before the fixture starts.
 
+On 2026-12-13 the fixture advanced filelock to 4.3.0. Verify both its SHA-256
+and its byte count against the wheel before changing the manifest.
+
 The 2026-11-02 closure, resolved with uv 0.13.5, keeps those four pins and
 replaces the vulnerable transitive wheels: certifi 2026.10.23, filelock 4.2.7,
 msgpack 1.2.4, urllib3 2.8.0, and virtualenv 21.15.2. python-discovery is
