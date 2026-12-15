@@ -1,12 +1,18 @@
 # Verify a published release
 
-Published native archives are Alpha.19. Alpha.1 through Alpha.16
+Published native archives are Alpha.19. This source tree targets
+`v0.1.0-alpha.20`, which has no release artifacts yet. Alpha.1 through Alpha.16
 remote tags and releases are retired and are not acquisition fallbacks.
 Historical notes and measurements keep their original meaning; see
 [distribution history](distribution-history.md).
 
 This page gives runnable commands for the published Alpha.19 prerelease.
-Historical release notes remain versioned snapshots. Its publication state is
+Historical release notes remain versioned snapshots. Do not point these
+commands at an Alpha.20 tag that has not been published, and do not invent
+checksums for artifacts that do not exist.
+
+This source tree targets `v0.1.0-alpha.20`. Until that annotated tag and its
+archives exist, verify the published release below. Its publication state is
 verified from GitHub rather than inferred from these commands:
 
 - tag: `v0.1.0-alpha.19`;

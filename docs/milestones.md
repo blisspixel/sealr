@@ -1,8 +1,8 @@
 # Milestone history
 
-Updated 2026-10-31.
+Updated 2026-12-15.
 
-This page records preview contents through the Alpha.19 source tree. Alpha.1 through Alpha.16 remote releases and tags are retired; their notes remain historical snapshots. Published native artifacts are Alpha.19. See [distribution history](distribution-history.md). The [changelog](../CHANGELOG.md) is the compact file-level history.
+This page records preview contents through the Alpha.20 source tree. Alpha.1 through Alpha.16 remote releases and tags are retired; their notes remain historical snapshots. Published native artifacts remain Alpha.19 until Alpha.20 is released. See [distribution history](distribution-history.md). The [changelog](../CHANGELOG.md) is the compact file-level history.
 
 All previews remain non-production releases. A completed milestone means its bounded repository gate shipped, not that the whole security boundary became stable.
 
@@ -29,6 +29,7 @@ All previews remain non-production releases. A completed milestone means its bou
 | Alpha.17 | 2026-09-13 | Current owner-controlled source and native distribution, owner-created release drafts, and fresh assurance qualification history with unchanged archive semantics | [Release notes](releases/v0.1.0-alpha.17.md) |
 | Alpha.18 | 2026-10-13 | Minimal GNU tar records are admitted. Derived ratios exclude only the one 10240-byte record that contains the terminator. Real bombs still fail `quota.ratio`, and `max_ratio` stays 100 | [Release notes](releases/v0.1.0-alpha.18.md) |
 | Alpha.19 | 2026-10-31 | Terminal refusals name the member and the next step. `--machine` emits one command result. Finding-code discriminants are pinned, with `ZipSymlink` at 79. Rust 1.99.1 and edition 2024. Admission and policy are unchanged | [Release notes](releases/v0.1.0-alpha.19.md) |
+| Alpha.20 | 2026-12-15 | Abandoned-stage ownership and recovery, explicit policy v12 directory sync, `PolicyDocumentV12`, publication-crash contract, bounded TAR decode caps and streaming XZ/7z integrity checks, twelve bounded Kani harnesses, verified `sealr update`, and Rust 1.100.1 / `macos-26` | [Release notes](releases/v0.1.0-alpha.20.md) |
 
 ## Durable detail by topic
 

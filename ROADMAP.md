@@ -1,6 +1,6 @@
 # Roadmap
 
-Updated 2026-12-13.
+Updated 2026-12-15.
 
 Sealr's product is the boundary:
 
@@ -10,7 +10,7 @@ Archive bytes -> versioned interpretation -> verified admitted tree
 All stages                                 -> evidence
 ```
 
-This source tree targets `v0.1.0-alpha.19`, built with Rust 1.100. Published native archives are on the [Alpha.19 release page](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.19). Alpha.19 explains a refusal on the terminal and pins finding-code discriminants. It does not change admission or policy. Alpha.18 admits minimal GNU tar records and keeps `max_ratio` at 100. Alpha.17 contains typed publisher outcomes, tested evidence and Rust consumer migrations, named durability controls, and reproducible assurance bookkeeping. The owner-maintained [validation project](https://github.com/blisspixel/sealr-validation) consumes real release artifacts. Independent adoption and an independent security audit remain unproven. Repeated-read phases are measured. Linux, macOS, and Windows can return a stage-retention record after failed cleanup and remove that one directory when the record is presented again. A caller-chosen retention file can survive process death after it is written. Windows records `sealr.windows-file-id.v1` and checks it through a newly opened handle that also passes DACL verification. Directory sync is an opt-in policy v12 selection. Process death at the no-replace rename is the [publication-crash contract](docs/publication-crash.md). Power-loss durability remains absent. The flate2 1.1.10, lzma-rust2 0.25.0, and crc32fast 1.5.4 closure is current.
+This source tree targets `v0.1.0-alpha.20`, built with Rust 1.100. Published native archives remain on the [Alpha.19 release page](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.19) until Alpha.20 artifacts exist. Alpha.20 adds abandoned-stage ownership and recovery, explicit policy v12 directory sync, the [publication-crash contract](docs/publication-crash.md), bounded compressed TAR decode caps and streaming XZ/7z integrity checks, twelve bounded Kani harnesses, verified on-demand `sealr update`, and the Rust 1.100.1 / `macos-26` toolchain refresh. Alpha.19 explains a refusal on the terminal and pins finding-code discriminants. Alpha.18 admits minimal GNU tar records and keeps `max_ratio` at 100. Alpha.17 contains typed publisher outcomes, tested evidence and Rust consumer migrations, named durability controls, and reproducible assurance bookkeeping. The owner-maintained [validation project](https://github.com/blisspixel/sealr-validation) consumes real release artifacts. Independent adoption and an independent security audit remain unproven. Repeated-read phases are measured. Power-loss durability remains absent. The flate2 1.1.10, lzma-rust2 0.25.0, and crc32fast 1.5.4 closure is current.
 
 Progress and release readiness use executable evidence. Human approval, adopter recruitment, and paid review are not prerequisites. Automation cannot manufacture independent adoption or audit claims. Existing fail-closed CI, artifact authentication, semantic identities, and security limits still apply.
 
@@ -123,7 +123,7 @@ Agent workspaces and hermetic build inputs are the next consumer candidates. Bin
 | Question | Source |
 |---|---|
 | What works now? | [README](README.md), [API](docs/api.md), [security policy](SECURITY.md) |
-| What changed? | [Milestones](docs/milestones.md), [changelog](CHANGELOG.md), [Alpha.19 notes](docs/releases/v0.1.0-alpha.19.md) |
+| What changed? | [Milestones](docs/milestones.md), [changelog](CHANGELOG.md), [Alpha.20 notes](docs/releases/v0.1.0-alpha.20.md) |
 | What is the next bounded plan? | [Near-term execution](docs/near-term.md) and [iteration record](docs/autonomous-improvement.md) |
 | What may a consumer pin? | [Candidate inventory](docs/candidate-surface.md) |
 | What proves usefulness? | [Usefulness test](docs/usefulness.md) |

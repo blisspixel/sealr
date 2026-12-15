@@ -6,6 +6,8 @@ The project is in initial development. Compatibility may change between preview 
 
 ## [Unreleased]
 
+## [0.1.0-alpha.20] - 2026-12-15
+
 ### Security
 
 - Updated the Poetry test controller to filelock 4.3.0 and verified the 244553-byte wheel. Runtime dependencies are unchanged.
@@ -13,13 +15,21 @@ The project is in initial development. Compatibility may change between preview 
 
 ### Added
 
+- Added `sealr update` (`--check`, `--yes`, `--no-input`, `--json` emitting `sealr.update-result.v1`) for user-initiated version checks and verified in-place native release bundle updates. It skips drafts, refuses downgrades and non-immutable releases, labels prereleases explicitly, requires interactive confirmation unless `--yes` is set, verifies `SHA256SUMS` and `gh attestation verify` pinned to `blisspixel/sealr` and `.github/workflows/release.yml` (refusing installation when checksums match but provenance is unavailable or invalid), rolls back on swap failure, prints `git` and `cargo` rebuild instructions for source checkouts, emits no telemetry or logs, and does not produce an archive-admission receipt.
+- Recorded the reproducible `pillow 13.0.0` Linux x86-64 `quota.ratio` refusal (`pillow.libs/libXau-154567c4.so.6.0.0`, 223.7:1 from 2 MiB ELF `PT_LOAD` alignment zero padding) in [docs/wheel-compatibility-notes-2026-12.md](docs/wheel-compatibility-notes-2026-12.md) without changing `max_ratio` (100) or the immutable v5 inventory.
+- Decomposed TAR ratio Kani proofs and added symbolic `u64` `interval::exact_partition` Kani harnesses (0 through 5 parts), bringing the registered Kani 0.67.0 proof set to twelve harnesses with strict source-to-manifest bijection verified by `scripts/verify_assurance.ps1`.
 - `sealr.publication-crash.v1` records process death at the no-replace rename. A test-only exit immediately before the rename leaves the destination name absent. The stage still contains the audited tree. If a retention file was written, `recover_abandoned_stage` removes only that stage. A same-shaped lookalike and an unrelated neighbor stay. A test-only exit immediately after the rename, before the stage handle is dropped, before destination-parent sync, and before retention discard, leaves the published tree in place. The recorded stage component is gone. Recovery opens that absent component, fails with `materialize.io`, and does not remove the destination. The before-publication test uses `Policy::default_v1()`. The after-publication test uses `Policy::default_v12()` with `Durability::DirectorySync`. There is no new policy field, receipt string, worker byte, or CLI flag. `FlushOnly`, `MemberSync`, and `DirectorySync` are unchanged. This is not power-loss durability. The contract is [docs/publication-crash.md](docs/publication-crash.md).
 - `sealr.policy.v12` adds `Durability::DirectorySync`. The default id is `sealr:policy/default/v12` and its digest is `ed075c44695ee5d0bedeb66c8eef87a05decf5850e91b6c6995704c9d1ba9076`. It authorizes the same formats as v11. Canonical JSON omits `directory_sync` when false, so v1 through v11 bytes and digests stay unchanged. A present `directory_sync` value on those schemas is rejected. The directory-sync selection sets `atomic` and `directory_sync` and its digest is `e7f469f14f0bdfdad481b3971e2be89a079905de825cf2003a0b1d5d45627b7b`. The supervisor syncs every staged directory, children before parents, before the no-replace rename, then syncs the destination parent. Linux reopens each directory without `O_PATH` before `fsync`. macOS uses `F_FULLFSYNC` and falls back to `fsync` on `ENOTSUP`. Windows reopens the retained directory for write, sharing delete so the new handle can sit beside the stage, then calls `FlushFileBuffers`. The receipt says `directory-sync` only when both phases succeed. A parent sync failure after publication stays `committed`, reports `member-sync`, and records the finding. A staged-directory sync failure does not publish. `FlushOnly` and `MemberSync` do not sync directories. The worker record still stores one member-sync byte. There is no CLI flag. This is not the publication-crash contract and it is not power-loss durability. The contract is `sealr.policy-directory-sync.v1`.
 - `__internal-phase-trace` records supervisor time for source hashing, plan validation, worker setup, and payload verification on an unretained Linux member read. It is not a shipped API. `tools/phase-trace` runs one bounded diagnostic on a small archive and on the same members beside an unread stored pad. The default library build and the released helper do not include it. Admission, retention, and evidence are unchanged. The 2026-11-01 run is [docs/repeated-read-phases.md](docs/repeated-read-phases.md).
 - `sealr.abandoned-stage.v1` specifies retained-capability stage ownership and the recovery rule. Cleanup does not list `.sealr-stage-*`. `FlushOnly` and `MemberSync` are unchanged. The contract is [docs/abandoned-stage.md](docs/abandoned-stage.md).
 
+### Fixed
+
+- Bounded compressed TAR wrapper decode output during streaming with `derived_tar_decode_cap` so small compression bombs stop early with `quota.ratio`, streamed XZ and 7z integrity checks without allocating whole-block or whole-folder heap buffers, bounded CLI `--policy` reads on an already-opened regular file handle, fixed bzip2 block-scan step arithmetic on narrow targets, and refreshed `serde_json` to 1.0.157.
+
 ### Changed
 
+- Improved CLI refusal diagnostics and temp-dir error guidance: added a rebuild hint for PAX keywords outside the closed `path`/`size` profile, noted `maturin` alongside `git archive` and `npm` for 7-digit ustar checksums, reported compressed/uncompressed sizes and method on `zip.diff.a4_dir`, and added `TMPDIR` or `TMP`/`TEMP` guidance on private temp-directory creation errors.
 - Updated the pinned Rust toolchain to 1.100.1 and the workspace and packaged handoff MSRV (`rust-version`) to 1.100; the Kani proof manifest remains at Rust 1.93, and `cargo-semver-checks` 0.51.0 remains compatible with Rust 1.100.1 rustdoc JSON v61. Moved required macOS CI, release, and resource-evidence jobs and native floor contracts from `macos-15` (Darwin 24, `MACOSX_DEPLOYMENT_TARGET=15.0`) to `macos-26` (Darwin 25, `MACOSX_DEPLOYMENT_TARGET=26.0`), while keeping `ubuntu-24.04` for the native Linux glibc 2.39 and Poetry `cp312` floor. Pinned scheduled assurance, fuzz, and ClusterFuzzLite workflows from `ubuntu-latest` to `ubuntu-26.04`.
 - `zip` is 9.2.2 in the workspace and in both downstream consumer lockfiles. The requirement floor is 9.0.5, the first release that covers the open `zip` advisories. `cargo deny` no longer ignores RUSTSEC-2026-0367, RUSTSEC-2026-0368, or RUSTSEC-2026-0369. Sealr still uses `zip` only as `ZipWriter` to build fixtures. That zip update does not change the runtime dependency closure.
 - The Poetry 2.4.2 fixture still pins Poetry 2.4.2, Poetry Core 2.4.0, installer 1.0.1, and pip 26.2.1. The 47-wheel closure, resolved with uv 0.13.5 on 2026-11-02, uses certifi 2026.10.23, filelock 4.2.7, msgpack 1.2.4, urllib3 2.8.0, and virtualenv 21.15.2. python-discovery is 1.6.1 because that virtualenv release requires it.
@@ -557,7 +567,8 @@ First public development preview of the ZIP boundary.
 
 This preview is not a production-ready security boundary and has not received an external security audit. See the security limitations in the README and the reporting policy in `SECURITY.md` before evaluating it.
 
-[Unreleased]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.19...HEAD
+[Unreleased]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.20...HEAD
+[0.1.0-alpha.20]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.19...v0.1.0-alpha.20
 [0.1.0-alpha.19]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.18...v0.1.0-alpha.19
 [0.1.0-alpha.18]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.17...v0.1.0-alpha.18
 [0.1.0-alpha.17]: https://github.com/blisspixel/sealr/commits/v0.1.0-alpha.17

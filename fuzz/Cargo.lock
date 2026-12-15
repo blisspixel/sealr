@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "sealr"
-version = "0.1.0-alpha.19"
+version = "0.1.0-alpha.20"
 dependencies = [
  "bzip2",
  "cap-fs-ext",
@@ -411,7 +411,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-worker-protocol"
-version = "0.1.0-alpha.19"
+version = "0.1.0-alpha.20"
 
 [[package]]
 name = "serde"

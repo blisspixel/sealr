@@ -2,14 +2,14 @@
 set -euo pipefail
 
 selector="scripts/release_candidate.jq"
-tag="v0.1.0-alpha.19"
-title="sealr 0.1.0-alpha.19: a gate that explains itself"
-notes=$'# sealr 0.1.0-alpha.19\n'
+tag="v0.1.0-alpha.20"
+title="sealr 0.1.0-alpha.20: lifecycle contracts, verified updates, and bounded proofs"
+notes=$'# sealr 0.1.0-alpha.20\n'
 allowed='[
   "SHA256SUMS",
-  "sealr-0.1.0-alpha.19-aarch64-apple-darwin.tar.gz",
-  "sealr-0.1.0-alpha.19-x86_64-pc-windows-msvc.zip",
-  "sealr-0.1.0-alpha.19-x86_64-unknown-linux-gnu.tar.gz"
+  "sealr-0.1.0-alpha.20-aarch64-apple-darwin.tar.gz",
+  "sealr-0.1.0-alpha.20-x86_64-pc-windows-msvc.zip",
+  "sealr-0.1.0-alpha.20-x86_64-unknown-linux-gnu.tar.gz"
 ]'
 
 mapfile -t workspace_versions < <(
