@@ -29,6 +29,9 @@ and [verify the release](docs/release-verification.md) before running it.
 
 # Publish the verified tree into a new destination.
 ./sealr path/to/archive.zip --dest ./out
+
+# Check for or install an authenticated native release (user-initiated only).
+./sealr update --check
 ```
 
 ZIP32 is the default. Select ZIP64 explicitly with `--format zip64`.

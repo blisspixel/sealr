@@ -1,4 +1,7 @@
+#![forbid(unsafe_code)]
+
 mod machine;
+mod update;
 
 use std::fs::File;
 use std::io::{self, IsTerminal, Read, Write};
@@ -105,6 +108,11 @@ enum CliCommand {
         #[arg(long)]
         dest: PathBuf,
     },
+    /// Check for or install an authenticated GitHub release
+    Update {
+        #[command(flatten)]
+        args: update::UpdateArgs,
+    },
 }
 
 #[derive(Args, Debug)]
@@ -186,6 +194,9 @@ fn resolve(cli: Cli) -> Result<ResolvedInvocation, String> {
             machine: common.machine,
             color: common.color,
         }),
+        Some(CliCommand::Update { .. }) => {
+            Err("update is handled outside archive admission".to_owned())
+        }
         None => {
             let Some(archive) = cli.archive else {
                 return Err("an archive path or a subcommand is required".to_owned());
@@ -270,12 +281,16 @@ fn mode_requests(cli: &Cli) -> (bool, bool, bool) {
         Some(CliCommand::Inspect { common } | CliCommand::Materialize { common, .. }) => {
             (common.machine, common.json, common.canonical)
         }
+        Some(CliCommand::Update { .. }) => (false, false, false),
         None => (cli.machine, cli.json, cli.canonical),
     }
 }
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
+    if let Some(CliCommand::Update { args }) = cli.command {
+        return update::run(args);
+    }
     let (machine, json, canonical) = mode_requests(&cli);
     if machine && (json || canonical) {
         return report_setup(
@@ -1408,6 +1423,21 @@ mod tests {
                 assert!(
                     line.chars().count() <= width,
                     "line exceeds {width}: {line}"
+                );
+            }
+            let mut update_command = Cli::command()
+                .find_subcommand("update")
+                .expect("update subcommand should exist")
+                .clone()
+                .term_width(width);
+            let mut update_buffer = Vec::new();
+            update_command.write_long_help(&mut update_buffer).unwrap();
+            let update_text = String::from_utf8(update_buffer).unwrap();
+            assert!(update_text.is_ascii(), "{update_text}");
+            for line in update_text.lines() {
+                assert!(
+                    line.chars().count() <= width,
+                    "update help line exceeds {width}: {line}"
                 );
             }
         }
