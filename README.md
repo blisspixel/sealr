@@ -22,6 +22,7 @@ silently give the same bytes a different meaning.
 Download the published native Linux, macOS, or Windows archive from
 [`v0.1.0-alpha.19`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.19)
 and [verify the release](docs/release-verification.md) before running it.
+This source tree is `v0.1.0-alpha.20` and does not yet have native release artifacts.
 
 ```sh
 # On a terminal this prints a one-line summary. A pipe or --json keeps JSON.
@@ -68,14 +69,16 @@ materialization, both themes, and reproduction instructions.
 
 ## Current status
 
-This source tree targets `v0.1.0-alpha.19`, built with Rust 1.100. A terminal
-refusal names the member and the next step. Exit 3 says `not written` when the
-destination already exists. `--machine` prints one versioned command result.
-Finding-code discriminants are pinned, and `ZipSymlink` is 79. Real bombs
-still fail `quota.ratio`, and the default `max_ratio` stays 100. The
-[Alpha.19 release notes](docs/releases/v0.1.0-alpha.19.md) describe this source
-tree. Published native archives are
-[`v0.1.0-alpha.19`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.19).
+This source tree targets `v0.1.0-alpha.20`, built with Rust 1.100. It adds
+abandoned-stage ownership and recovery, opt-in policy v12 directory sync, the
+publication-crash contract, bounded compressed TAR decode caps and streaming XZ
+and 7z integrity checks, twelve bounded Kani harnesses, and verified on-demand
+updates via `sealr update`. Real bombs still fail `quota.ratio`, and the default
+`max_ratio` stays 100. The
+[Alpha.20 release notes](docs/releases/v0.1.0-alpha.20.md) describe this source
+tree. Published native archives remain
+[`v0.1.0-alpha.19`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.19)
+until Alpha.20 artifacts exist.
 [Release verification](docs/release-verification.md) checksums those published
 archives.
 

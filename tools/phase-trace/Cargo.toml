@@ -9,6 +9,6 @@ description = "Bounded diagnostic for Sealr repeated-read phase timings"
 publish = false
 
 [dependencies]
-sealr = { version = "=0.1.0-alpha.19", path = "../../crates/sealr", features = ["__internal-phase-trace"] }
+sealr = { version = "=0.1.0-alpha.20", path = "../../crates/sealr", features = ["__internal-phase-trace"] }
 sha2.workspace = true
 zip.workspace = true

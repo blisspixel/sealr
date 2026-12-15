@@ -1,8 +1,8 @@
 # Near-term execution plan
 
-Updated 2026-11-02.
+Updated 2026-12-15.
 
-This source tree targets Alpha.19. The completed publisher, artifact replay,
+This source tree targets Alpha.20. The completed publisher, artifact replay,
 migration, and assurance increments are recorded below. Repeated-read phases
 are measured in the [phase observation](repeated-read-phases.md). The next
 implementation question is lifecycle closure. Technical acceptance criteria
@@ -12,7 +12,7 @@ are not dependencies.
 Earlier remote tags, releases, and run identities are retired. Historical
 reports do not establish current artifact availability or qualification; all
 six active assurance histories restart at zero. New downstream acquisition
-must use Alpha.19 source. Published native archives are Alpha.19. See [distribution history](distribution-history.md).
+must use Alpha.20 source. Published native archives remain Alpha.19 until Alpha.20 artifacts exist. See [distribution history](distribution-history.md).
 
 ## Completed consumer and automation increments
 
@@ -38,7 +38,7 @@ must use Alpha.19 source. Published native archives are Alpha.19. See [distribut
 
 The [iteration record](autonomous-improvement.md) preserves exact validation
 scope, source-built versus released artifacts, and historical Alpha.15 pins.
-Neither local tests nor an older release's CI establish Alpha.18 remote results.
+Neither local tests nor an older release's CI establish Alpha.20 remote results.
 
 ## 1. Repeated-read phases are measured
 
@@ -155,7 +155,7 @@ optional independent-adoption contract.
 
 ## Execution and spending
 
-Section 1 already meets its acceptance. This tree is Alpha.19. Directory sync
+Section 1 already meets its acceptance. This tree is Alpha.20. Directory sync
 is the v12 contract above. Process-crash publication is
 [publication-crash.md](publication-crash.md). The remaining lifecycle gap in
 this queue is power-loss durability. Repeated hostile race testing remains

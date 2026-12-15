@@ -1,10 +1,10 @@
 # External adopter pilot contract
 
-Updated 2026-10-31.
+Updated 2026-12-15.
 
 The Alpha.13 baseline below is retained historical evidence. Its old remote
-release and tag are retired; evaluation now requires Alpha.19 source.
-Published native companions are Alpha.19. See
+release and tag are retired; evaluation now requires Alpha.20 source.
+Published native companions remain Alpha.19 until Alpha.20 artifacts exist. See
 [distribution history](distribution-history.md).
 
 > Status: verified technical baseline for the first external pilot. No external adopter has passed this contract. No separately maintained consumer has been selected, and no publishable pilot release has been assigned. Alpha.13 must not be retroactively published to crates.io because its immutable packaged README explicitly describes it as GitHub-only. Repository fixtures remain mechanism evidence only.
@@ -17,12 +17,13 @@ The machine-readable source is [`tests/package-contract/adopter-pilot.json`](../
 
 The `sealr.external-adopter-pilot.v2` contract separates historical artifact
 identities from the source currently under evaluation. Current evaluation pins
-`sealr = "=0.1.0-alpha.19"` and the matching workspace package. The current
+`sealr = "=0.1.0-alpha.20"` and the matching workspace package. The current
 source MSRV is Rust 1.100. The Alpha.13 package remains the Cargo 1.98.0
 measurement below and is not restated as the current compiler. Published
-Alpha.19 native companions are the downloadable archives. The copied handoff
+Alpha.19 native companions remain the downloadable archives until Alpha.20
+artifacts exist. The copied handoff
 manifest and workspace package version must
-agree with that requirement. Alpha.19 remains GitHub-only and does not assign
+agree with that requirement. Alpha.20 remains GitHub-only and does not assign
 a registry pilot release.
 
 Alpha.13 is historical reproduction evidence, not the recommended evaluation

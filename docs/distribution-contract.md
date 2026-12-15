@@ -5,10 +5,13 @@ releases, and workflow identities are retired. Historical measurements below
 retain their original digests but are not live acquisition promises. See
 [distribution history](distribution-history.md).
 
-Current source evaluation uses Alpha.19, including the terminal explanation
-and the pinned finding-code discriminants, on top of the Deflate completion
-correction. Published authenticated native companions are Alpha.19. It remains
-a GitHub-only prerelease. The Alpha.13 package measurements below are historical reproducibility
+Current source evaluation uses Alpha.20, including abandoned-stage ownership
+and recovery, explicit policy v12 directory sync, the publication-crash
+contract, bounded compressed TAR decode caps, streaming XZ and 7z integrity
+checks, twelve bounded Kani harnesses, and verified on-demand `sealr update`,
+on top of the Deflate completion correction. Published authenticated native
+companions remain Alpha.19 until Alpha.20 artifacts exist. It remains a
+GitHub-only prerelease. The Alpha.13 package measurements below are historical reproducibility
 evidence, and the adopter contract now records the current source separately.
 Neither GitHub-only release is a retroactive crates.io publication candidate.
 
