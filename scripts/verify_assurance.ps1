@@ -156,14 +156,98 @@ foreach ($sourceModule in @('interval', 'quota', 'ratio')) {
     Assert-TextContains -Text $kaniCrateSource -Expected "../../../crates/sealr/src/$sourceModule.rs" -Context 'Kani proof crate'
 }
 
+$sourceRoot = Join-Path $RepositoryRoot 'crates/sealr/src'
+$discoveredProofs = @{}
+$rustFiles = @(Get-ChildItem -LiteralPath $sourceRoot -Recurse -Filter '*.rs' -File | Sort-Object FullName)
+foreach ($rustFile in $rustFiles) {
+    $rawSource = [IO.File]::ReadAllText($rustFile.FullName).Replace("`r`n", "`n")
+    $lines = $rawSource.Split("`n")
+    $relativePath = [IO.Path]::GetRelativePath($RepositoryRoot, $rustFile.FullName).Replace('\', '/')
+    $moduleRelative = [IO.Path]::GetRelativePath($sourceRoot, $rustFile.FullName).Replace('\', '/')
+    $modulePath = $moduleRelative -replace '\.rs$', ''
+    if ($modulePath -like '*/mod') {
+        $modulePath = $modulePath.Substring(0, $modulePath.Length - 4)
+    }
+    $modulePath = $modulePath.Replace('/', '::')
+
+    $proofLineIndices = [System.Collections.Generic.List[int]]::new()
+    for ($lineIndex = 0; $lineIndex -lt $lines.Count; $lineIndex++) {
+        $trimmed = $lines[$lineIndex].Trim()
+        if ($trimmed.StartsWith('//')) {
+            continue
+        }
+        if ($trimmed -eq '#[kani::proof]') {
+            $proofLineIndices.Add($lineIndex)
+        } elseif ($trimmed -match 'kani::proof') {
+            throw "malformed kani::proof attribute in $relativePath at line $($lineIndex + 1): expected standalone #[kani::proof]"
+        }
+    }
+
+    if ($proofLineIndices.Count -eq 0) {
+        continue
+    }
+
+    Assert-TextContains -Text $rawSource -Expected '#[cfg(kani)]' -Context "Kani source $relativePath"
+    Assert-TextContains -Text $rawSource -Expected 'mod kani_proofs {' -Context "Kani source $relativePath"
+
+    foreach ($proofIndex in $proofLineIndices) {
+        $blockStart = $proofIndex
+        while ($blockStart -gt 0) {
+            $prev = $lines[$blockStart - 1].Trim()
+            if ($prev -match '^(?:#\[|///)') {
+                $blockStart--
+            } else {
+                break
+            }
+        }
+        $fnIndex = $proofIndex + 1
+        while ($fnIndex -lt $lines.Count) {
+            $next = $lines[$fnIndex].Trim()
+            if ($next -match '^(?:#\[|///)') {
+                $fnIndex++
+            } else {
+                break
+            }
+        }
+        Assert-True -Condition ($fnIndex -lt $lines.Count) -Message "missing proof function after #[kani::proof] in $relativePath at line $($proofIndex + 1)"
+        $fnMatch = [regex]::Match($lines[$fnIndex].Trim(), '^(?:pub(?:\([^)]*\))?\s+)?fn\s+([A-Za-z_][A-Za-z0-9_]*)\s*\(\s*\)(?:\s*\{.*)?$')
+        Assert-True -Condition $fnMatch.Success -Message "unexpected proof function signature in $relativePath at line $($fnIndex + 1): $($lines[$fnIndex].Trim())"
+        $functionName = $fnMatch.Groups[1].Value
+        $symbol = "$modulePath::kani_proofs::$functionName"
+        Assert-True -Condition (-not $discoveredProofs.ContainsKey($symbol)) -Message "duplicate #[kani::proof] symbol discovered: $symbol"
+
+        $attrBlock = ($lines[$blockStart..($fnIndex - 1)] -join "`n")
+        $unwindMatches = [regex]::Matches($attrBlock, '#\[kani::unwind\((\d+)\)\]')
+        Assert-True -Condition ($unwindMatches.Count -le 1) -Message "multiple #[kani::unwind] attributes on $symbol"
+        $sourceUnwind = if ($unwindMatches.Count -eq 1) { [int]$unwindMatches[0].Groups[1].Value } else { 1 }
+        Assert-True -Condition ($sourceUnwind -ge 1) -Message "invalid #[kani::unwind] value on ${symbol}: $sourceUnwind"
+
+        $solverMatches = [regex]::Matches($attrBlock, '#\[kani::solver\(([a-z0-9_]+)\)\]')
+        Assert-True -Condition ($solverMatches.Count -le 1) -Message "multiple #[kani::solver] attributes on $symbol"
+        $sourceSolver = if ($solverMatches.Count -eq 1) { [string]$solverMatches[0].Groups[1].Value } else { 'cadical' }
+
+        $discoveredProofs[$symbol] = @{
+            File         = $relativePath
+            Module       = $modulePath
+            Function     = $functionName
+            Unwind       = $sourceUnwind
+            Solver       = $sourceSolver
+        }
+    }
+}
+
 $harnesses = @($manifest.kani_harnesses)
-Assert-True -Condition ($harnesses.Count -eq 3) -Message 'exactly three bounded Kani harness records are required'
+Assert-True -Condition ($harnesses.Count -ge 1) -Message 'at least one bounded Kani harness record is required'
 $harnessIds = @{}
+$registeredSymbols = @{}
 foreach ($harness in $harnesses) {
     Assert-NonemptyText -Value $harness.id -Context 'Kani harness id'
     Assert-True -Condition (-not $harnessIds.ContainsKey([string]$harness.id)) -Message "duplicate Kani harness id: $($harness.id)"
     $harnessIds[[string]$harness.id] = $true
     Assert-NonemptyText -Value $harness.symbol -Context "Kani harness $($harness.id) symbol"
+    $symbol = [string]$harness.symbol
+    Assert-True -Condition (-not $registeredSymbols.ContainsKey($symbol)) -Message "duplicate Kani harness symbol: $symbol"
+    $registeredSymbols[$symbol] = $true
     Assert-True -Condition (@($harness.domain).Count -gt 0) -Message "Kani harness $($harness.id) has no domain"
     foreach ($domainEntry in @($harness.domain)) {
         Assert-NonemptyText -Value $domainEntry -Context "Kani harness $($harness.id) domain"
@@ -171,23 +255,23 @@ foreach ($harness in $harnesses) {
     foreach ($assumption in @($harness.assumptions)) {
         Assert-NonemptyText -Value $assumption -Context "Kani harness $($harness.id) assumption"
     }
-    Assert-True -Condition ([int]$harness.unwind_bound -eq 1) -Message "Kani harness $($harness.id) unwind bound drifted"
+    $isIntegerUnwind = ($harness.unwind_bound -is [int]) -or ($harness.unwind_bound -is [long])
+    Assert-True -Condition ($isIntegerUnwind -and ([int]$harness.unwind_bound -ge 1)) -Message "Kani harness $($harness.id) unwind_bound must be a positive integer"
     Assert-True -Condition (@('cadical', 'kissat') -contains [string]$harness.solver) -Message "Kani harness $($harness.id) solver is not pinned"
     Assert-NonemptyText -Value $harness.property -Context "Kani harness $($harness.id) property"
     Assert-NonemptyText -Value $harness.nonclaim -Context "Kani harness $($harness.id) nonclaim"
 
-    $symbolParts = ([string]$harness.symbol).Split('::')
-    $sourceName = $symbolParts[0]
-    $functionName = $symbolParts[$symbolParts.Count - 1]
-    $sourcePath = Join-Path $RepositoryRoot "crates/sealr/src/$sourceName.rs"
-    Assert-True -Condition (Test-Path -LiteralPath $sourcePath -PathType Leaf) -Message "Kani source is missing: $sourcePath"
-    $source = Get-Content -LiteralPath $sourcePath -Raw
-    Assert-TextContains -Text $source -Expected '#[cfg(kani)]' -Context "Kani source $sourceName"
-    Assert-TextContains -Text $source -Expected '#[kani::proof]' -Context "Kani source $sourceName"
-    Assert-TextContains -Text $source -Expected "fn $functionName()" -Context "Kani source $sourceName"
-    if ($harness.solver -ne 'cadical') {
-        Assert-TextContains -Text $source -Expected "#[kani::solver($($harness.solver))]" -Context "Kani source $sourceName"
-    }
+    Assert-True -Condition $discoveredProofs.ContainsKey($symbol) -Message "registered Kani harness $symbol was not found as a #[kani::proof] under crates/sealr/src"
+    $discovered = $discoveredProofs[$symbol]
+    Assert-True -Condition ([int]$harness.unwind_bound -eq [int]$discovered.Unwind) -Message "Kani harness $($harness.id) unwind_bound ($($harness.unwind_bound)) disagrees with source attribute ($($discovered.Unwind))"
+    Assert-True -Condition ([string]$harness.solver -eq [string]$discovered.Solver) -Message "Kani harness $($harness.id) solver ($($harness.solver)) disagrees with source attribute ($($discovered.Solver))"
+
+    $topModule = $symbol.Split('::')[0]
+    Assert-TextContains -Text $kaniCrateSource -Expected "../../../crates/sealr/src/$topModule.rs" -Context 'Kani proof crate'
+}
+
+foreach ($symbol in ($discoveredProofs.Keys | Sort-Object)) {
+    Assert-True -Condition $registeredSymbols.ContainsKey($symbol) -Message "unregistered #[kani::proof] found in $($discoveredProofs[$symbol].File): $symbol"
 }
 
 $reports = @($manifest.discovery_reports)

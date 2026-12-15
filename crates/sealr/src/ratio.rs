@@ -125,19 +125,12 @@ mod kani_proofs {
     }
 
     #[kani::proof]
-    #[kani::solver(kissat)]
-    fn derived_tar_decode_cap_never_rejects_ratio_admissible_tar() {
+    fn derived_tar_ratio_numerator_bounds_excluded_framing() {
         let decoded_len: u64 = kani::any();
         let terminator_offset: u64 = kani::any();
         let terminator_len: u64 = kani::any();
         let trailing_offset: u64 = kani::any();
         let trailing_len: u64 = kani::any();
-        let source_len: u64 = kani::any();
-        let compressed_len: u64 = kani::any();
-        let max_ratio: u64 = kani::any();
-        let max_derived: u64 = kani::any();
-        kani::assume(compressed_len <= source_len);
-        kani::assume(decoded_len <= max_derived);
 
         let numerator = derived_tar_ratio_numerator(
             decoded_len,
@@ -146,8 +139,61 @@ mod kani_proofs {
             trailing_offset,
             trailing_len,
         );
+        assert!(numerator <= decoded_len);
+        assert!(decoded_len - numerator <= MAX_EXCLUDED_TAR_FRAMING);
+
+        let valid_terminator = terminator_len == TAR_TERMINATOR_LEN
+            && terminator_offset
+                .checked_add(terminator_len)
+                .is_some_and(|end| trailing_offset == end && end <= decoded_len);
+        if !valid_terminator {
+            assert_eq!(numerator, decoded_len);
+        }
+    }
+
+    #[kani::proof]
+    #[kani::solver(kissat)]
+    fn derived_tar_decode_cap_matches_wide_oracle_and_admits_ratio() {
+        let decoded_len: u64 = kani::any();
+        let numerator: u64 = kani::any();
+        let compressed_len: u64 = kani::any();
+        let max_ratio: u64 = kani::any();
+        let max_derived: u64 = kani::any();
+        kani::assume(numerator <= decoded_len);
+        kani::assume(decoded_len - numerator <= MAX_EXCLUDED_TAR_FRAMING);
+        kani::assume(decoded_len <= max_derived);
+
+        let uncapped = derived_tar_decode_cap(max_derived, compressed_len, None);
+        assert_eq!(
+            uncapped,
+            DerivedDecodeCap {
+                limit: max_derived,
+                ratio_bound: None,
+            }
+        );
+
+        let cap = derived_tar_decode_cap(max_derived, compressed_len, Some(max_ratio));
+        let wide_cap = u128::from(max_ratio) * u128::from(compressed_len)
+            + u128::from(MAX_EXCLUDED_TAR_FRAMING);
+        if wide_cap < u128::from(max_derived) {
+            assert_eq!(
+                cap,
+                DerivedDecodeCap {
+                    limit: wide_cap as u64,
+                    ratio_bound: Some(max_ratio),
+                }
+            );
+        } else {
+            assert_eq!(
+                cap,
+                DerivedDecodeCap {
+                    limit: max_derived,
+                    ratio_bound: None,
+                }
+            );
+        }
+
         if !ratio_exceeds(numerator, compressed_len, max_ratio) {
-            let cap = derived_tar_decode_cap(max_derived, source_len, Some(max_ratio));
             assert!(decoded_len <= cap.limit);
         }
     }

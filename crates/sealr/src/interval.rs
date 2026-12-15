@@ -124,6 +124,230 @@ mod kani_proofs {
             assert_eq!(actual, Err(IntervalError::EndOverflow));
         }
     }
+
+    fn any_interval() -> CheckedInterval {
+        let start: u64 = kani::any();
+        let end: u64 = kani::any();
+        kani::assume(start <= end);
+        CheckedInterval { start, end }
+    }
+
+    fn count_covering(parts: &[CheckedInterval], point: u64) -> usize {
+        let mut count = 0;
+        let mut i = 0;
+        while i < parts.len() {
+            let part = parts[i];
+            if part.start() <= point && point < part.end() {
+                count += 1;
+            }
+            i += 1;
+        }
+        count
+    }
+
+    fn endpoint_coverage_oracle(outer: CheckedInterval, parts: &[CheckedInterval]) -> bool {
+        if parts.is_empty() {
+            return outer.is_empty();
+        }
+        if outer.is_empty() {
+            return false;
+        }
+        let mut i = 0;
+        while i < parts.len() {
+            let part = parts[i];
+            if part.is_empty() || !outer.contains(part) {
+                return false;
+            }
+            i += 1;
+        }
+        if count_covering(parts, outer.start()) != 1 {
+            return false;
+        }
+        let mut j = 0;
+        while j < parts.len() {
+            let part = parts[j];
+            if count_covering(parts, part.start()) != 1 {
+                return false;
+            }
+            if part.end() < outer.end() && count_covering(parts, part.end()) != 1 {
+                return false;
+            }
+            j += 1;
+        }
+        true
+    }
+
+    fn check_pointwise_sound_result(
+        outer: CheckedInterval,
+        slice: &[CheckedInterval],
+        point: u64,
+        result: Result<(), PartitionError>,
+    ) {
+        match result {
+            Ok(()) => {
+                assert_eq!(outer.is_empty(), slice.is_empty());
+                let mut i = 0;
+                while i < slice.len() {
+                    assert!(!slice[i].is_empty());
+                    i += 1;
+                }
+                let in_outer = outer.start() <= point && point < outer.end();
+                assert_eq!(count_covering(slice, point), usize::from(in_outer));
+            }
+            Err(PartitionError::MissingParts) => {
+                assert!(slice.is_empty() && !outer.is_empty());
+            }
+            Err(PartitionError::EmptyPart { index }) => {
+                assert!(index < slice.len() && slice[index].is_empty());
+            }
+            Err(PartitionError::PartOutside { index }) => {
+                assert!(index < slice.len() && !outer.contains(slice[index]));
+            }
+            Err(
+                PartitionError::GapBeforeFirst { index }
+                | PartitionError::Overlap { index }
+                | PartitionError::Gap { index }
+                | PartitionError::GapAfterLast { index },
+            ) => {
+                assert!(index < slice.len());
+            }
+        }
+    }
+
+    fn check_pointwise_sound(outer: CheckedInterval, slice: &[CheckedInterval], point: u64) {
+        let result = exact_partition(outer, slice);
+        check_pointwise_sound_result(outer, slice, point, result);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(2)]
+    fn exact_partition_zero_and_one_part_sound_and_complete() {
+        let outer = any_interval();
+        let point: u64 = kani::any();
+        let non_empty_list: bool = kani::any();
+
+        if !non_empty_list {
+            let result = exact_partition(outer, &[]);
+            check_pointwise_sound_result(outer, &[], point, result);
+            assert_eq!(result.is_ok(), outer.is_empty());
+        } else {
+            let parts = [any_interval()];
+            let result = exact_partition(outer, &parts);
+            check_pointwise_sound_result(outer, &parts, point, result);
+            assert_eq!(result.is_ok(), endpoint_coverage_oracle(outer, &parts));
+        }
+    }
+
+    #[kani::proof]
+    #[kani::unwind(3)]
+    fn exact_partition_two_parts_sound_and_complete() {
+        let outer = any_interval();
+        let parts = [any_interval(), any_interval()];
+        let point: u64 = kani::any();
+        let result = exact_partition(outer, &parts);
+        check_pointwise_sound_result(outer, &parts, point, result);
+        assert_eq!(result.is_ok(), endpoint_coverage_oracle(outer, &parts));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(4)]
+    #[kani::solver(kissat)]
+    fn exact_partition_three_parts_sound_and_complete() {
+        let outer = any_interval();
+        let parts = [any_interval(), any_interval(), any_interval()];
+        let point: u64 = kani::any();
+        let result = exact_partition(outer, &parts);
+        check_pointwise_sound_result(outer, &parts, point, result);
+        assert_eq!(result.is_ok(), endpoint_coverage_oracle(outer, &parts));
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    #[kani::solver(kissat)]
+    fn exact_partition_four_parts_accepted_covers_every_point_once() {
+        let outer = any_interval();
+        let parts = [
+            any_interval(),
+            any_interval(),
+            any_interval(),
+            any_interval(),
+        ];
+        let point: u64 = kani::any();
+        check_pointwise_sound(outer, &parts, point);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(5)]
+    #[kani::solver(kissat)]
+    fn exact_partition_four_parts_matches_endpoint_coverage_oracle() {
+        let outer = any_interval();
+        let parts = [
+            any_interval(),
+            any_interval(),
+            any_interval(),
+            any_interval(),
+        ];
+        assert_eq!(
+            exact_partition(outer, &parts).is_ok(),
+            endpoint_coverage_oracle(outer, &parts)
+        );
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    #[kani::solver(kissat)]
+    fn exact_partition_five_parts_accepted_covers_every_point_once() {
+        let outer = any_interval();
+        let parts = [
+            any_interval(),
+            any_interval(),
+            any_interval(),
+            any_interval(),
+            any_interval(),
+        ];
+        let point: u64 = kani::any();
+        check_pointwise_sound(outer, &parts, point);
+    }
+
+    #[kani::proof]
+    #[kani::unwind(6)]
+    fn exact_partition_five_parts_accepts_permuted_contiguous_partitions() {
+        let c0: u64 = kani::any();
+        let c1: u64 = kani::any();
+        let c2: u64 = kani::any();
+        let c3: u64 = kani::any();
+        let c4: u64 = kani::any();
+        let c5: u64 = kani::any();
+        kani::assume(c0 < c1 && c1 < c2 && c2 < c3 && c3 < c4 && c4 < c5);
+        let outer = CheckedInterval { start: c0, end: c5 };
+        let canon = [
+            CheckedInterval { start: c0, end: c1 },
+            CheckedInterval { start: c1, end: c2 },
+            CheckedInterval { start: c2, end: c3 },
+            CheckedInterval { start: c3, end: c4 },
+            CheckedInterval { start: c4, end: c5 },
+        ];
+        let p0: usize = kani::any();
+        let p1: usize = kani::any();
+        let p2: usize = kani::any();
+        let p3: usize = kani::any();
+        let p4: usize = kani::any();
+        kani::assume(p0 < 5 && p1 < 5 && p2 < 5 && p3 < 5 && p4 < 5);
+        kani::assume(
+            p0 != p1
+                && p0 != p2
+                && p0 != p3
+                && p0 != p4
+                && p1 != p2
+                && p1 != p3
+                && p1 != p4
+                && p2 != p3
+                && p2 != p4
+                && p3 != p4,
+        );
+        let parts = [canon[p0], canon[p1], canon[p2], canon[p3], canon[p4]];
+        assert!(exact_partition(outer, &parts).is_ok());
+    }
 }
 
 #[cfg(test)]

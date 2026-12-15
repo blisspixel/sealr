@@ -134,7 +134,7 @@ A failed rename is `Interpreted + Admitted + Complete + Failed`, not a different
 | Execution authority | Effects separated from interpretation | Default path runs in process; explicit x86_64 Linux worker confines payload verification, stage writes, and later non-retained reads while the supervisor retains planning and publication |
 | Tree roots | Frozen encoding plus independent vectors | Preview `sealrTreeV1` through `sealrTreeV12`, with format-neutral content remaining `sealrTreeV1` |
 | Covering certificate | Independently checkable source partition | Format-specific IR ranges plus independent ZIP, TAR dialect, wrapper-transform, codec-container, and 7z covering audits |
-| Formal proofs | Lemmas below | None yet |
+| Formal proofs | Lemmas below | Twelve bounded Kani 0.67.0 harnesses over exact production `interval`, `quota`, and `ratio` modules (scalar interval arithmetic, `exact_partition` pointwise coverage soundness and converse checks for 0 to 5 parts, atomic `QuotaState::consume`, `ratio_exceeds`, and decomposed `derived_tar_ratio_numerator` / `derived_tar_decode_cap` framing and cap bounds); exhaustive only within each harness's registered domain, assumptions, and unwind bound in `tests/assurance/manifest.json`, not an unbounded parser or extractor proof |
 
 ## Named conjectures
 
@@ -149,6 +149,8 @@ Fix \(\pi\). For every \(b \in \mathbb{B}^n\) there is at most one labeled parti
 **Not a refutation.** ZipDiff pairs where Info-ZIP and Python disagree: those parsers are not \(\pi\). Bytes outside \(L(\pi)\).
 
 **Code.** `check_layout`, CD land, last exact-suffix EOCD, extra denylist. `ArchiveIR.covering` records the local prefix, central directory, EOCD, and comment ranges, `sealrTreeV1` layout hashes them, and `audit_covering` rechecks the certificate without a second parse. Discovery and audit use one checked half-open interval and exact-partition kernel. Its arithmetic is exhaustively compared with a wide-integer oracle over 4,624 boundary pairs, and its partition predicate is exhaustively compared with a per-byte bitmap oracle over 1,055,758 bounded interval lists. These are finite executable checks, not an unbounded proof. Extra-field allowlist still waits on a new profile id.
+
+Because `exact_partition` only sorts and compares `u64` endpoints without performing arithmetic on them, its acceptance result depends only on the relative order of those endpoints and is invariant under any strictly monotone relabeling (order isomorphism). An outer interval together with at most 3 candidate parts has at most 8 distinct endpoints, so every relative ordering of those endpoints over all `u64` values is represented by some assignment in `0..=7`. This order-isomorphism argument is reasoned from the code, not machine-checked. The registered bounded Kani harnesses in `crates/sealr/src/interval.rs` machine-check `exact_partition` directly over symbolic `u64` endpoints for 0 through 5 parts (independent pointwise coverage soundness and converse checks with explicit unwind bounds and nonclaims in [the assurance manifest](../tests/assurance/manifest.json)).
 
 ### Redundant-Metadata Agreement
 
@@ -232,7 +234,7 @@ e_{\sigma(k)} = C.
 
 Independent of ZIP signatures, Deflate, Unicode, Windows, and SHA-256. This is the honest “we actually meant the partition predicate” lemma. Unique Covering uses it as the local-prefix part of the admitted covering. It does not say those ranges are the only ZIP-grammar reading of \(b\).
 
-Kani target: extract the predicate on a bounded array of pairs and state the maximum array length and loop unwind bound explicitly. A successful harness is exhaustive only for that domain. It is machine-checked evidence for the adjacent-covering implementation, not an unbounded proof of ZIP interpretation.
+Kani status: `crates/sealr/src/interval.rs` now runs bounded Kani harnesses directly on the production `exact_partition` function over symbolic `u64` endpoints for 0 through 5 parts with explicit loop unwind bounds registered in [the assurance manifest](../tests/assurance/manifest.json). Each harness is exhaustive only for its stated domain and unwind bound. That is machine-checked evidence for the bounded partition implementation, not an unbounded proof of ZIP interpretation or arbitrary part counts.
 
 **Runner-up.** If `jail_name(raw, d)` succeeds and `join_under_dest(dest, P, raw)` succeeds, then the result is dest plus the jailed components, and \(P\) contains none of \(\{\varepsilon, \mathtt{..}\}\). Kani on bounded ASCII. Still no Unicode.
 

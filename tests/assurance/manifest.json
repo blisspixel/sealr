@@ -37,6 +37,116 @@
       "nonclaim": "This does not prove interval partitioning, ZIP covering, parser correctness, or behavior outside the checked scalar constructor."
     },
     {
+      "id": "interval.exact-partition-0-to-1.v1",
+      "symbol": "interval::kani_proofs::exact_partition_zero_and_one_part_sound_and_complete",
+      "domain": [
+        "outer: every CheckedInterval with start <= end in u64",
+        "parts: 0 or 1 CheckedInterval with start <= end in u64",
+        "point: every u64 value"
+      ],
+      "assumptions": [
+        "outer and each candidate part satisfy start <= end (the CheckedInterval representation invariant)"
+      ],
+      "unwind_bound": 2,
+      "solver": "cadical",
+      "property": "For 0 or 1 parts, exact_partition matches the independent endpoint-coverage oracle (including empty outer, empty parts, out-of-bounds parts, and 0 or u64::MAX boundaries), every accepted partition covers each symbolic point inside outer once and outside outer zero times, and every returned error index refers to an in-bounds witness.",
+      "nonclaim": "This does not prove exact_partition for more than 1 part, ZIP record construction, or parser correctness."
+    },
+    {
+      "id": "interval.exact-partition-2.v1",
+      "symbol": "interval::kani_proofs::exact_partition_two_parts_sound_and_complete",
+      "domain": [
+        "outer: every CheckedInterval with start <= end in u64",
+        "parts: 2 CheckedInterval elements with start <= end in u64",
+        "point: every u64 value"
+      ],
+      "assumptions": [
+        "outer and each candidate part satisfy start <= end (the CheckedInterval representation invariant)"
+      ],
+      "unwind_bound": 3,
+      "solver": "cadical",
+      "property": "For 2 parts in any order, exact_partition matches the independent endpoint-coverage oracle (covering empty intervals, overlaps, gaps, out-of-bounds parts, boundary coincidences, and both permutations), every accepted partition covers each symbolic point inside outer once and outside outer zero times, and every returned error index refers to an in-bounds witness.",
+      "nonclaim": "This does not prove exact_partition for more than 2 parts, ZIP record construction, or parser correctness."
+    },
+    {
+      "id": "interval.exact-partition-3.v1",
+      "symbol": "interval::kani_proofs::exact_partition_three_parts_sound_and_complete",
+      "domain": [
+        "outer: every CheckedInterval with start <= end in u64",
+        "parts: 3 CheckedInterval elements with start <= end in u64",
+        "point: every u64 value"
+      ],
+      "assumptions": [
+        "outer and each candidate part satisfy start <= end (the CheckedInterval representation invariant)"
+      ],
+      "unwind_bound": 4,
+      "solver": "kissat",
+      "property": "For 3 parts in any order, exact_partition matches the independent endpoint-coverage oracle (covering empty intervals, overlaps, gaps, out-of-bounds parts, boundary coincidences, and all 6 permutations), every accepted partition covers each symbolic point inside outer once and outside outer zero times, and every returned error index refers to an in-bounds witness.",
+      "nonclaim": "This does not prove exact_partition for more than 3 parts, ZIP record construction, or parser correctness."
+    },
+    {
+      "id": "interval.exact-partition-4-pointwise.v1",
+      "symbol": "interval::kani_proofs::exact_partition_four_parts_accepted_covers_every_point_once",
+      "domain": [
+        "outer: every CheckedInterval with start <= end in u64",
+        "parts: 4 CheckedInterval elements with start <= end in u64",
+        "point: every u64 value"
+      ],
+      "assumptions": [
+        "outer and each candidate part satisfy start <= end (the CheckedInterval representation invariant)"
+      ],
+      "unwind_bound": 5,
+      "solver": "kissat",
+      "property": "Whenever exact_partition accepts 4 parts, outer and every part are nonempty and every symbolic u64 point is covered once if inside outer and zero times otherwise, independently of sorted-adjacency logic; whenever it rejects, every returned error index refers to an in-bounds part.",
+      "nonclaim": "This proves soundness for 4 parts only; converse completeness is checked separately, and it does not prove more than 4 parts, ZIP record construction, or parser correctness."
+    },
+    {
+      "id": "interval.exact-partition-4-oracle.v1",
+      "symbol": "interval::kani_proofs::exact_partition_four_parts_matches_endpoint_coverage_oracle",
+      "domain": [
+        "outer: every CheckedInterval with start <= end in u64",
+        "parts: 4 CheckedInterval elements with start <= end in u64"
+      ],
+      "assumptions": [
+        "outer and each candidate part satisfy start <= end (the CheckedInterval representation invariant)"
+      ],
+      "unwind_bound": 5,
+      "solver": "kissat",
+      "property": "For 4 parts in any order, exact_partition succeeds if and only if the independent endpoint-coverage oracle accepts, covering empty intervals, overlaps, gaps, out-of-bounds parts, 0 and u64::MAX boundary coincidences, and all 24 permutations.",
+      "nonclaim": "This does not prove exact_partition for more than 4 parts, ZIP record construction, or parser correctness."
+    },
+    {
+      "id": "interval.exact-partition-5-pointwise.v1",
+      "symbol": "interval::kani_proofs::exact_partition_five_parts_accepted_covers_every_point_once",
+      "domain": [
+        "outer: every CheckedInterval with start <= end in u64",
+        "parts: 5 CheckedInterval elements with start <= end in u64",
+        "point: every u64 value"
+      ],
+      "assumptions": [
+        "outer and each candidate part satisfy start <= end (the CheckedInterval representation invariant)"
+      ],
+      "unwind_bound": 6,
+      "solver": "kissat",
+      "property": "Whenever exact_partition accepts 5 parts, outer and every part are nonempty and every symbolic u64 point is covered once if inside outer and zero times otherwise, independently of sorted-adjacency logic; whenever it rejects, every returned error index refers to an in-bounds part.",
+      "nonclaim": "This proves soundness for 5 parts only; permuted contiguous acceptance is checked separately, and it does not prove more than 5 parts, ZIP record construction, or parser correctness."
+    },
+    {
+      "id": "interval.exact-partition-5-converse.v1",
+      "symbol": "interval::kani_proofs::exact_partition_five_parts_accepts_permuted_contiguous_partitions",
+      "domain": [
+        "cut points: every strictly increasing sequence c0 < c1 < c2 < c3 < c4 < c5 in u64",
+        "permutation: every bijection of 0..5 (all 120 permutations)"
+      ],
+      "assumptions": [
+        "c0 < c1 < c2 < c3 < c4 < c5 and perm is a permutation of 0..5"
+      ],
+      "unwind_bound": 6,
+      "solver": "cadical",
+      "property": "Every valid contiguous 5-part partition over arbitrary u64 cut points, including 0 and u64::MAX boundaries and all 120 input permutations, is accepted by exact_partition.",
+      "nonclaim": "This proves acceptance of valid 5-part partitions only; rejection of invalid 5-part inputs is established by the separate pointwise soundness harness, and it does not prove more than 5 parts, ZIP record construction, or parser correctness."
+    },
+    {
       "id": "ratio.checked-product.v1",
       "symbol": "ratio::kani_proofs::ratio_exceeds_matches_checked_product_oracle",
       "domain": [
@@ -49,6 +159,42 @@
       "solver": "kissat",
       "property": "The widened u128 product comparison agrees with an independent checked-u64-product oracle across both representable and overflowing products, including zero compressed size.",
       "nonclaim": "This does not prove codec output sizes, policy selection, archive admission, or that a configured ratio is appropriate."
+    },
+    {
+      "id": "ratio.derived-tar-framing-bound.v1",
+      "symbol": "ratio::kani_proofs::derived_tar_ratio_numerator_bounds_excluded_framing",
+      "domain": [
+        "decoded_len: every u64 value",
+        "terminator_offset: every u64 value",
+        "terminator_len: every u64 value",
+        "trailing_offset: every u64 value",
+        "trailing_len: every u64 value"
+      ],
+      "assumptions": [],
+      "unwind_bound": 1,
+      "solver": "cadical",
+      "property": "derived_tar_ratio_numerator never exceeds decoded_len, excludes at most MAX_EXCLUDED_TAR_FRAMING bytes across all 64-bit inputs including div_ceil record rounding, and leaves decoded_len unchanged whenever the terminator is not 1,024 bytes adjacent to trailing_offset within decoded_len.",
+      "nonclaim": "This does not prove TAR header parsing, wrapper decoding, or archive admission."
+    },
+    {
+      "id": "ratio.derived-tar-decode-cap.v1",
+      "symbol": "ratio::kani_proofs::derived_tar_decode_cap_matches_wide_oracle_and_admits_ratio",
+      "domain": [
+        "decoded_len: every u64 value",
+        "numerator: every u64 value",
+        "compressed_len: every u64 value",
+        "max_ratio: every u64 value",
+        "max_derived: every u64 value"
+      ],
+      "assumptions": [
+        "numerator <= decoded_len",
+        "decoded_len - numerator <= MAX_EXCLUDED_TAR_FRAMING (established unconditionally by derived_tar_ratio_numerator_bounds_excluded_framing)",
+        "decoded_len <= max_derived"
+      ],
+      "unwind_bound": 1,
+      "solver": "kissat",
+      "property": "derived_tar_decode_cap returns max_derived when max_ratio is None, agrees exactly with the widened u128 bound min(max_derived, max_ratio * compressed_len + MAX_EXCLUDED_TAR_FRAMING) and ratio_bound tag when max_ratio is Some, and satisfies decoded_len <= cap.limit whenever !ratio_exceeds(numerator, compressed_len, max_ratio). Composing the exact u128 formula with monotonicity of non-negative integer multiplication extends the bound to every source_len >= compressed_len.",
+      "nonclaim": "Monotonicity from compressed_len to a strictly larger source_len relies on integer multiplication monotonicity applied to the proved u128 identity rather than two distinct symbolic 64x64 multipliers in one SAT formula. This does not prove codec output sizes, wrapper framing, or archive admission."
     },
     {
       "id": "quota.atomic-consume.v1",

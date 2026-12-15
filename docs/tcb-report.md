@@ -14,7 +14,7 @@ pwsh -NoProfile -File scripts/generate_tcb_report.ps1
 
 | Measurement | Value |
 |---|---|
-| Runtime Rust lines (crates/sealr/src) | 47707 |
+| Runtime Rust lines (crates/sealr/src) | 47977 |
 | In-crate test lines | 20687 |
 | `unsafe` uses in runtime code | 57 |
 | `unsafe` uses in test code | 13 |
@@ -88,7 +88,7 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/gzip.rs` | 1092 | 380 | 0 | 13 |
 | `crates/sealr/src/hints.rs` | 98 | 47 | 0 | 0 |
 | `crates/sealr/src/identity.rs` | 1225 | 118 | 0 | 6 |
-| `crates/sealr/src/interval.rs` | 128 | 90 | 0 | 1 |
+| `crates/sealr/src/interval.rs` | 352 | 90 | 0 | 1 |
 | `crates/sealr/src/ir.rs` | 3492 | 281 | 0 | 16 |
 | `crates/sealr/src/jail.rs` | 375 | 185 | 0 | 4 |
 | `crates/sealr/src/lib.rs` | 233 | 0 | 0 | 0 |
@@ -99,7 +99,7 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/phase_trace.rs` | 144 | 76 | 0 | 0 |
 | `crates/sealr/src/policy.rs` | 1175 | 894 | 0 | 1 |
 | `crates/sealr/src/quota.rs` | 82 | 51 | 0 | 0 |
-| `crates/sealr/src/ratio.rs` | 155 | 142 | 0 | 0 |
+| `crates/sealr/src/ratio.rs` | 201 | 142 | 0 | 0 |
 | `crates/sealr/src/semantic_record.rs` | 4711 | 4032 | 0 | 45 |
 | `crates/sealr/src/semantic_record/executor.rs` | 498 | 0 | 0 | 0 |
 | `crates/sealr/src/semantic_record/member_read.rs` | 383 | 0 | 0 | 0 |
