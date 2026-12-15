@@ -12,7 +12,7 @@ are not dependencies.
 Earlier remote tags, releases, and run identities are retired. Historical
 reports do not establish current artifact availability or qualification; all
 six active assurance histories restart at zero. New downstream acquisition
-must use Alpha.20 source. Published native archives remain Alpha.19 until Alpha.20 artifacts exist. See [distribution history](distribution-history.md).
+must use Alpha.20 source. Published native archives are Alpha.20. See [distribution history](distribution-history.md).
 
 ## Completed consumer and automation increments
 
