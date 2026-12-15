@@ -9,7 +9,7 @@
       "category": "bounded-model-checking",
       "scheduled_workflow": ".github/workflows/assurance.yml",
       "scheduled_job": "Bounded scalar model checking",
-      "domain": "Three named scalar harnesses over the exact domains and assumptions in tests/assurance/manifest.json.",
+      "domain": "Twelve named bounded harnesses over the exact domains, unwind bounds, and assumptions in tests/assurance/manifest.json.",
       "nonclaim": "No harness proves ZIP parsing, codecs, filesystem effects, worker containment, cryptography, or behavior outside its stated scalar domain.",
       "local_reproduction": [
         "cargo kani --manifest-path verification/kani/Cargo.toml --package sealr --default-unwind 1"
