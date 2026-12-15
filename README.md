@@ -20,9 +20,8 @@ silently give the same bytes a different meaning.
 ## Try it
 
 Download the published native Linux, macOS, or Windows archive from
-[`v0.1.0-alpha.19`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.19)
+[`v0.1.0-alpha.20`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.20)
 and [verify the release](docs/release-verification.md) before running it.
-This source tree is `v0.1.0-alpha.20` and does not yet have native release artifacts.
 
 ```sh
 # On a terminal this prints a one-line summary. A pipe or --json keeps JSON.
@@ -76,9 +75,8 @@ and 7z integrity checks, twelve bounded Kani harnesses, and verified on-demand
 updates via `sealr update`. Real bombs still fail `quota.ratio`, and the default
 `max_ratio` stays 100. The
 [Alpha.20 release notes](docs/releases/v0.1.0-alpha.20.md) describe this source
-tree. Published native archives remain
-[`v0.1.0-alpha.19`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.19)
-until Alpha.20 artifacts exist.
+tree. Published native archives are
+[`v0.1.0-alpha.20`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.20).
 [Release verification](docs/release-verification.md) checksums those published
 archives.
 

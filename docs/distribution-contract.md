@@ -10,7 +10,7 @@ and recovery, explicit policy v12 directory sync, the publication-crash
 contract, bounded compressed TAR decode caps, streaming XZ and 7z integrity
 checks, twelve bounded Kani harnesses, and verified on-demand `sealr update`,
 on top of the Deflate completion correction. Published authenticated native
-companions remain Alpha.19 until Alpha.20 artifacts exist. It remains a
+companions are Alpha.20. It remains a
 GitHub-only prerelease. The Alpha.13 package measurements below are historical reproducibility
 evidence, and the adopter contract now records the current source separately.
 Neither GitHub-only release is a retroactive crates.io publication candidate.
