@@ -21,11 +21,11 @@ $expected = [ordered]@{
         kernel = 'Linux 6.8 or later; supervised mode additionally requires Landlock ABI 3 and x86_64 seccomp'
     }
     'aarch64-apple-darwin' = [ordered]@{
-        runner = 'macos-15'
-        operating_system = 'macOS 15'
+        runner = 'macos-26'
+        operating_system = 'macOS 26'
         architecture = 'arm64'
-        abi = 'Darwin 24 with MACOSX_DEPLOYMENT_TARGET=15.0'
-        kernel = 'Darwin 24'
+        abi = 'Darwin 25 with MACOSX_DEPLOYMENT_TARGET=26.0'
+        kernel = 'Darwin 25'
     }
     'x86_64-pc-windows-msvc' = [ordered]@{
         runner = 'windows-2025'
@@ -109,20 +109,20 @@ switch ($ExpectedTarget) {
     }
     'aarch64-apple-darwin' {
         $version = (& sw_vers -productVersion | Out-String).Trim()
-        if (-not $version.StartsWith('15.', [StringComparison]::Ordinal)) {
-            throw "macOS floor requires major version 15, observed $version"
+        if (-not $version.StartsWith('26.', [StringComparison]::Ordinal)) {
+            throw "macOS floor requires major version 26, observed $version"
         }
         if ((& uname -m | Out-String).Trim() -ne 'arm64') {
             throw 'macOS floor requires arm64 hardware'
         }
         $darwin = (& uname -r | Out-String).Trim()
-        if (-not $darwin.StartsWith('24.', [StringComparison]::Ordinal)) {
-            throw "macOS 15 floor requires Darwin 24, observed $darwin"
+        if (-not $darwin.StartsWith('25.', [StringComparison]::Ordinal)) {
+            throw "macOS 26 floor requires Darwin 25, observed $darwin"
         }
-        if ($env:MACOSX_DEPLOYMENT_TARGET -ne '15.0') {
-            throw "macOS package build requires MACOSX_DEPLOYMENT_TARGET=15.0, observed $env:MACOSX_DEPLOYMENT_TARGET"
+        if ($env:MACOSX_DEPLOYMENT_TARGET -ne '26.0') {
+            throw "macOS package build requires MACOSX_DEPLOYMENT_TARGET=26.0, observed $env:MACOSX_DEPLOYMENT_TARGET"
         }
-        Write-Host "Verified macOS $version on arm64 with Darwin $darwin and deployment target 15.0."
+        Write-Host "Verified macOS $version on arm64 with Darwin $darwin and deployment target 26.0."
     }
     'x86_64-pc-windows-msvc' {
         $version = [Environment]::OSVersion.Version

@@ -13,9 +13,9 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  MACOSX_DEPLOYMENT_TARGET: "15.0"
+  MACOSX_DEPLOYMENT_TARGET: "26.0"
   RELEASE_VERSION: 0.1.0-alpha.19
-  RUST_VERSION: 1.99.1
+  RUST_VERSION: 1.100.1
 
 jobs:
   validate:
@@ -95,7 +95,7 @@ jobs:
           required_jobs=(
             "Format, lint, test, and docs"
             "Test on windows-2025"
-            "Test on macos-15"
+            "Test on macos-26"
             "ZipDiff 14-class gate"
             "Supply chain"
             "Real-kernel Landlock ABI 2 floor"
@@ -274,7 +274,7 @@ jobs:
         os:
           - ubuntu-24.04
           - windows-2025
-          - macos-15
+          - macos-26
     steps:
       - name: Check out tagged source
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

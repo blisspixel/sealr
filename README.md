@@ -35,7 +35,7 @@ ZIP32 is the default. Select ZIP64 explicitly with `--format zip64`.
 The destination must be new and its parent must already exist.
 Exit `0` means verified, `2` means not admitted, and `3` means a failed destination effect.
 
-To build from source, the repository pins Rust 1.99.1:
+To build from source, the repository pins Rust 1.100.1:
 
 ```sh
 git clone https://github.com/blisspixel/sealr.git
@@ -65,7 +65,7 @@ materialization, both themes, and reproduction instructions.
 
 ## Current status
 
-This source tree targets `v0.1.0-alpha.19`, built with Rust 1.99. A terminal
+This source tree targets `v0.1.0-alpha.19`, built with Rust 1.100. A terminal
 refusal names the member and the next step. Exit 3 says `not written` when the
 destination already exists. `--machine` prints one versioned command result.
 Finding-code discriminants are pinned, and `ZipSymlink` is 79. Real bombs

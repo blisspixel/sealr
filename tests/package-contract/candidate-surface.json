@@ -239,7 +239,7 @@
     "machine_result_schema": "sealr.command-result.v1"
   },
   "distribution": {
-    "msrv": "1.99",
+    "msrv": "1.100",
     "msrv_class": "candidate-stable-for-pilot",
     "semver_policy": "prerelease-changelog-required",
     "publishable_crate": "sealr",

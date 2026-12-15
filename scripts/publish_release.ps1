@@ -46,7 +46,7 @@ $ExpectedFuzzJobs = @(
 $ExpectedCiJobs = @(
     'Format, lint, test, and docs'
     'Test on windows-2025'
-    'Test on macos-15'
+    'Test on macos-26'
     'ZipDiff 14-class gate'
     'Supply chain'
     'Real-kernel Landlock ABI 2 floor'
@@ -56,7 +56,7 @@ $ExpectedReleaseJobs = @(
     'Validate release tag'
     'Build and test on ubuntu-24.04'
     'Build and test on windows-2025'
-    'Build and test on macos-15'
+    'Build and test on macos-26'
     'Attest and stage prerelease draft'
 )
 $Workspace = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '..'))

@@ -14,7 +14,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUST_VERSION: 1.99.1
+  RUST_VERSION: 1.100.1
   KANI_VERSION: 0.67.0
   CARGO_MUTANTS_VERSION: 27.1.0
   CARGO_LLVM_COV_VERSION: 0.9.0
@@ -27,7 +27,7 @@ env:
 jobs:
   kani:
     name: Bounded scalar model checking
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -60,7 +60,7 @@ jobs:
 
   mutation:
     name: Targeted mutation discovery
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -125,7 +125,7 @@ jobs:
 
   coverage:
     name: Source coverage discovery
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -171,7 +171,7 @@ jobs:
 
   semver:
     name: Public API compatibility discovery
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository and tags

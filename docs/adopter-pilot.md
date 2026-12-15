@@ -18,7 +18,7 @@ The machine-readable source is [`tests/package-contract/adopter-pilot.json`](../
 The `sealr.external-adopter-pilot.v2` contract separates historical artifact
 identities from the source currently under evaluation. Current evaluation pins
 `sealr = "=0.1.0-alpha.19"` and the matching workspace package. The current
-source MSRV is Rust 1.99. The Alpha.13 package remains the Cargo 1.98.0
+source MSRV is Rust 1.100. The Alpha.13 package remains the Cargo 1.98.0
 measurement below and is not restated as the current compiler. Published
 Alpha.19 native companions are the downloadable archives. The copied handoff
 manifest and workspace package version must

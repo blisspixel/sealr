@@ -3,11 +3,11 @@
   "targets": [
     {
       "target": "aarch64-apple-darwin",
-      "runner": "macos-15",
-      "operating_system": "macOS 15",
+      "runner": "macos-26",
+      "operating_system": "macOS 26",
       "architecture": "arm64",
-      "abi": "Darwin 24 with MACOSX_DEPLOYMENT_TARGET=15.0",
-      "kernel": "Darwin 24"
+      "abi": "Darwin 25 with MACOSX_DEPLOYMENT_TARGET=26.0",
+      "kernel": "Darwin 25"
     },
     {
       "target": "x86_64-pc-windows-msvc",

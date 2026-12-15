@@ -271,6 +271,11 @@ class Collector:
                     "macos-15",
                     "windows-2025",
                 ),
+                "os: [ubuntu-24.04, macos-26, windows-2025]": (
+                    "ubuntu-24.04",
+                    "macos-26",
+                    "windows-2025",
+                ),
             }
             matched = [oses for needle, oses in matrices.items() if needle in text]
             require(len(matched) == 1, "unsupported resource matrix")
