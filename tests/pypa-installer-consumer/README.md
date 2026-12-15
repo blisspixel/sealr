@@ -31,7 +31,7 @@ The first target model is deliberately narrow:
 - 16 MiB per staged member and 64 MiB in aggregate;
 - no transactional-install, macOS, Windows, or production-filesystem claim.
 
-From the repository root on Linux with Rust 1.99.1:
+From the repository root on Linux with Rust 1.100.1:
 
 ```bash
 set -euo pipefail

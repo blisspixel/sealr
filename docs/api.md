@@ -421,7 +421,7 @@ verified.write_evidence(output)?;
 
 ### Rust compatibility
 
-The current MSRV is Rust 1.99, declared by the package `rust-version` and exercised as exact Rust 1.99.1 in CI. Preview releases may raise it only with a changelog entry and corresponding metadata update. Once a stable 1.x line exists, patch releases will not raise the MSRV.
+The current MSRV is Rust 1.100, declared by the package `rust-version` and exercised as exact Rust 1.100.1 in CI. Preview releases may raise it only with a changelog entry and corresponding metadata update. Once a stable 1.x line exists, patch releases will not raise the MSRV.
 
 ### Semantic identities
 

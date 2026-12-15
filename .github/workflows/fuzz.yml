@@ -15,7 +15,7 @@ concurrency:
 jobs:
   protocol:
     name: Bounded worker protocol
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -62,7 +62,7 @@ jobs:
 
   semantic:
     name: Bounded semantic records
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -109,7 +109,7 @@ jobs:
 
   tar_ustar:
     name: Bounded raw POSIX ustar
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -156,7 +156,7 @@ jobs:
 
   tar_pax:
     name: Bounded raw POSIX PAX
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -203,7 +203,7 @@ jobs:
 
   tar_gnu_longname:
     name: Bounded raw GNU long-name TAR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -251,7 +251,7 @@ jobs:
 
   gzip:
     name: Bounded RFC 1952 gzip
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -298,7 +298,7 @@ jobs:
 
   tar_gzip_ustar:
     name: Bounded public TAR gzip ustar
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -346,7 +346,7 @@ jobs:
 
   zip64:
     name: Bounded strict ZIP64
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -393,7 +393,7 @@ jobs:
 
   tar_gzip_pax:
     name: Bounded gzip-wrapped restricted PAX TAR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -441,7 +441,7 @@ jobs:
 
   tar_gzip_gnu_longname:
     name: Bounded gzip-wrapped GNU long-name TAR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -489,7 +489,7 @@ jobs:
 
   tar_zstd_ustar:
     name: Bounded zstd-wrapped portable ustar TAR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -537,7 +537,7 @@ jobs:
 
   tar_xz_ustar:
     name: Bounded xz-wrapped portable ustar TAR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -585,7 +585,7 @@ jobs:
 
   tar_bzip2_ustar:
     name: Bounded bzip2-wrapped portable ustar TAR
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository
@@ -633,7 +633,7 @@ jobs:
 
   sevenz_copy:
     name: Bounded Copy-only 7z container
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-26.04
     timeout-minutes: 20
     steps:
       - name: Check out repository

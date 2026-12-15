@@ -2381,7 +2381,7 @@ function Assert-FuzzJobContract {
     Assert-ExactWorkflowJob -ActualJob $JobBlock -ExpectedJob (@(
             ('  {0}:' -f $JobName)
             "    name: $JobDisplayName"
-            '    runs-on: ubuntu-latest'
+            '    runs-on: ubuntu-26.04'
             '    timeout-minutes: 20'
             '    steps:'
             '      - name: Check out repository'

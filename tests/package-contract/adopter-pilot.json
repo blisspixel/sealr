@@ -176,6 +176,6 @@
     "requirement": "=0.1.0-alpha.19",
     "delivery": "github-only-prerelease",
     "baseline_relationship": "historical-baseline-superseded-by-deflate-completion-fix",
-    "rust_version": "1.99"
+    "rust_version": "1.100"
   }
 }

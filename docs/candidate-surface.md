@@ -133,7 +133,7 @@ The shipped CLI is a preview facade over the library. The first pilot's authorit
 
 | Contract | Value | Class |
 |---|---|---|
-| MSRV | `1.99` | candidate-stable-for-pilot |
+| MSRV | `1.100` | candidate-stable-for-pilot |
 | SemVer until 1.0 | prerelease; every breaking change in the changelog | preview |
 | Publishable crate | `sealr` only | candidate-stable-for-pilot |
 | Linux native archive | eight-file helper contract | candidate-stable-for-pilot |

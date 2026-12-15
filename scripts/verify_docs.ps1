@@ -177,9 +177,9 @@ foreach ($term in @(
     'Only the `sealr` library crate is allowlisted',
     '`cargo package --list`',
     '`ubuntu-24.04`',
-    '`macos-15`',
+    '`macos-26`',
     '`windows-2025`',
-    '`MACOSX_DEPLOYMENT_TARGET=15.0`',
+    '`MACOSX_DEPLOYMENT_TARGET=26.0`',
     'patch releases never raise the MSRV'
 )) {
     if (-not $distributionContract.Contains($term, [StringComparison]::Ordinal)) {
@@ -189,7 +189,7 @@ foreach ($term in @(
 foreach ($term in @(
     '"schema": "sealr.native-package-floor.v1"',
     '"runner": "ubuntu-24.04"',
-    '"runner": "macos-15"',
+    '"runner": "macos-26"',
     '"runner": "windows-2025"'
 )) {
     if (-not $nativeFloorContract.Contains($term, [StringComparison]::Ordinal)) {
@@ -202,7 +202,7 @@ foreach ($workflow in @(
     @{ Name = 'release'; Text = $releaseWorkflow }
 )) {
     foreach ($term in @(
-        'MACOSX_DEPLOYMENT_TARGET: "15.0"',
+        'MACOSX_DEPLOYMENT_TARGET: "26.0"',
         'scripts/verify_native_floor.ps1'
     )) {
         if (-not $workflow.Text.Contains($term, [StringComparison]::Ordinal)) {
@@ -301,7 +301,7 @@ foreach ($job in @(
     @{
         Name = 'platform'
         Text = $platformJob
-        Runner = 'os: [macos-15, windows-2025]'
+        Runner = 'os: [macos-26, windows-2025]'
         Floor = 'scripts/verify_native_floor.ps1 -ExpectedTarget $target'
     }
 )) {

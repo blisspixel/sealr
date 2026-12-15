@@ -1,0 +1,5 @@
+# actionlint v1.7.12 predates the GA GitHub-hosted ubuntu-26.04 runner label.
+# Allow only that exact label until an upstream actionlint release includes it.
+self-hosted-runner:
+  labels:
+    - ubuntu-26.04
