@@ -92,6 +92,19 @@ gh release verify v0.1.0-alpha.19 --repo blisspixel/sealr
 
 Build provenance binds each native archive to the tagged GitHub Actions workflow and source commit. It is not a vulnerability-free claim, an archive-decision attestation, or a substitute for reviewing the security limitations.
 
+## CLI update path
+
+An extracted native installation can run the same verification bar on demand:
+
+```sh
+./sealr update --check
+./sealr update
+```
+
+`sealr update` contacts GitHub only when run by the user, skips draft releases, requires an `immutable` release, confirms before installing (unless `--yes` is passed; non-TTY or `--no-input` without `--yes` fails closed), verifies the host archive digest against `SHA256SUMS`, and verifies build provenance with the exact `gh attestation verify` flags above (including `--signer-workflow`, `--source-digest`, `--source-ref`, `--signer-digest`, and `--deny-self-hosted-runners`).
+
+If the SHA-256 checksum matches but `gh attestation verify` is unavailable, finds no attestation, or rejects the artifact, `sealr update` refuses installation, states that a checksum match alone is not equivalent to an authenticated release, keeps the existing installation unchanged, and directs you to the manual commands on this page. A check-only version lookup is not an authenticated install, and neither result is an archive-admission receipt.
+
 ## Canonical evidence after archive authentication
 
 The published Alpha.19 archives include `sealr-identity-verifier` or `sealr-identity-verifier.exe` beside the `sealr` CLI, with no additional release asset. After the checksum and provenance steps above succeed, the extracted pair can produce and check byte-exact evidence without a source checkout or Rust toolchain:

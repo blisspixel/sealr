@@ -27,6 +27,18 @@ Download the published native preview archives, `SHA256SUMS`, and provenance fro
 
 Authenticate the downloaded native archive before trusting either executable. Verifier exit `0` means the unsigned evidence is internally coherent and, when `--source` is present, bound to those observed source bytes. Coherent rejection evidence also verifies successfully. The companion does not reinterpret the archive, execute codecs, reconstruct the live layout root, authenticate a signer, or authenticate the release archive that contains it.
 
+An extracted native release directory can check for or install newer authenticated releases on demand:
+
+```text
+# Check for a newer published immutable release without modifying files:
+./sealr update --check
+
+# Confirm, verify SHA256SUMS and GitHub build provenance, and update in place:
+./sealr update
+```
+
+`sealr update` contacts GitHub only when invoked, writes no telemetry or log files, labels preview/alpha prereleases explicitly, and enforces the same immutable-release, `SHA256SUMS`, and `gh attestation verify` trust bar as [release verification](release-verification.md). If checksums match but provenance verification is unavailable or fails, installation is refused and the existing binaries remain untouched. When run from a source checkout, `sealr update` prints `git` and `cargo` rebuild instructions instead of mutating the checkout.
+
 **After admission, do not reopen the archive.** Consume the materialized `--dest` tree, or a `VerifiedArchive` from the library, and never parse the original bytes again. The original archive is not an authority; a second parser is exactly where two tools' interpretations of the same bytes can diverge, which is the failure this project exists to prevent. Materializing to `--dest` and then reading that tree is the contract; materializing and continuing to trust the original ZIP is just unzip with extra steps.
 
 To build from source instead of using the native binary:

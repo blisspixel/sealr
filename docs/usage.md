@@ -35,7 +35,7 @@ cargo run --locked -p sealr-cli -- path/to/archive.zip --policy my-policy.json
 ```
 
 `--policy` names a JSON policy document. It is deserialized strictly — unknown fields are refused — then validated into a proven policy: string fields must match the exact supported vocabulary, the schema must be a known version, every cap must sit within the 2^53-1 double-safe ceiling, and the policy must compile. A refused policy never reaches evaluation: the CLI prints the exact typed reason on stderr and exits `2` with no JSON documents, matching the argument-error class. A validated policy that does not authorize the selected `--format` produces the ordinary evidence-bearing policy rejection. The receipt binds the caller policy's own id and digest.
- Top-level flags cannot be mixed with a subcommand, and the compatibility form (`sealr <ARCHIVE> [--dest ...]`) remains unchanged. One consequence of subcommand parsing: an archive file literally named `inspect` or `materialize` in the working directory must be passed with a path prefix (`./inspect`).
+ Top-level flags cannot be mixed with a subcommand, and the compatibility form (`sealr <ARCHIVE> [--dest ...]`) remains unchanged. One consequence of subcommand parsing: an archive file literally named `inspect`, `materialize`, or `update` in the working directory must be passed with a path prefix (`./inspect`).
 
 Portable raw ustar is selected explicitly and requires no filename-extension inference:
 
@@ -188,6 +188,38 @@ isolation unavailable if this option is selected.
 
 The authenticated worker currently carries semantic-record v2 ZIP32 plans only. Combining `--format tar-ustar`, `--format tar-gzip-ustar`, `--format tar-pax`, `--format tar-gnu-longname`, `--format tar-gzip-pax`, `--format tar-gzip-gnu-longname`, `--format tar-zstd-ustar`, `--format tar-xz-ustar`, `--format tar-bzip2-ustar`, `--format 7z-copy`, or `--format zip64` with `--worker-manifest` returns a typed isolation-unavailable supervision error and exits `1`; it refuses before source access, never creates a destination effect, and never falls back to in-process verification. Worker support waits for later semantic records that bind each format-specific evidence model.
 
+## Update
+
+`sealr update` checks GitHub Releases for `blisspixel/sealr` only when you run it. Sealr never checks for updates automatically, emits no telemetry, and writes no log or state files.
+
+```text
+# Check for a newer published immutable release without modifying any files:
+sealr update --check
+
+# Confirm interactively, verify checksum and build provenance, and update a native bundle:
+sealr update
+
+# Skip interactive confirmation in automation (all verification checks still run):
+sealr update --yes
+
+# Emit one sealr.update-result.v1 JSON document on stdout:
+sealr update --check --json
+```
+
+Verification matches the [release verification guide](release-verification.md):
+
+1. Draft releases are skipped, downgrades are refused, and the target release must be marked `immutable` by GitHub.
+2. Prerelease and alpha tags are labeled explicitly as preview prereleases along with the canonical release URL.
+3. Unless `--yes` is passed, install requires interactive terminal confirmation before downloading or modifying any file. Non-TTY sessions and `--no-input` without `--yes` fail closed with no changes.
+4. Only the official archive for the host platform (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, or `x86_64-pc-windows-msvc`) and `SHA256SUMS` are downloaded into a temporary directory via `gh`.
+5. The archive SHA-256 digest is verified against `SHA256SUMS` (and GitHub asset digest metadata when present), and GitHub build provenance is verified via `gh attestation verify` pinned to `blisspixel/sealr`, `github.com/blisspixel/sealr/.github/workflows/release.yml`, the resolved tag commit (`--source-digest` and `--signer-digest`), `refs/tags/<tag>`, and `--deny-self-hosted-runners`.
+6. If the SHA-256 checksum matches but build provenance verification is unavailable, missing, or invalid, `sealr update` refuses installation, reports that distinction clearly, leaves the existing installation untouched, and prints the manual verification path.
+7. After authentication succeeds, `sealr` extracts and checks the exact native package layout before replacing files in place with rollback on failure.
+
+If `sealr` is running from a source checkout or standalone/Cargo build rather than an extracted native release directory, `sealr update --check` still reports version status and `sealr update` prints `git` and `cargo` rebuild instructions without modifying any files.
+
+A check-only version lookup is not an authenticated install, and neither `--check` nor `sealr update` (including `--json`) produces an archive-admission receipt.
+
 ## Output contract
 
 The view contains:
@@ -227,6 +259,8 @@ Receipts are currently unsigned and the kernel jail is unavailable.
 | Clap default | Command-line syntax or argument error. |
 
 Source open and read failures currently become a structured rejection and therefore exit `2`. Receipts mark those failures as `interpretation: indeterminate` with an unavailable source digest. An admitted archive whose destination cannot be published exits `3`. The compatibility `verdict` remains `rejected` on that path so older adapters keep working. The terminal summary follows the exit class, so that same case says `not written`.
+
+For `sealr update`, exit `0` means up to date, check-only completed, or a verified native update succeeded; exit `1` means the check failed or installation was cancelled or refused (leaving existing files unchanged); exit `2` is a Clap argument error.
 
 When stderr is a terminal and neither `--json` nor `--receipt` is set, the summary is printed on stderr even if stdout is piped. The view JSON still goes to stdout, and no receipt is written to stderr. Both terminals print only the summary. Non-terminal stderr keeps the view on stdout and the receipt on stderr. `--color always` also selects the summary when stderr is redirected. `--json` forces the view and receipt JSON. `--machine` is a separate stdout document and is not colored.
 
@@ -270,7 +304,7 @@ Expanded: 812 KiB
 Evidence: package.zip.sealr.json
 ```
 
-Job-oriented verbs such as `gate`, `verify`, `materialize`, and `explain` remain future names. They must not freeze the current combined verdict under a more polished surface. Progress and diagnostics never corrupt machine stdout. There is no telemetry, implicit network request, update check, or hidden write. UI formatting remains a thin layer over the Rust library and adds no second parser or policy path.
+Job-oriented verbs such as `gate`, `verify`, `materialize`, and `explain` remain future names. They must not freeze the current combined verdict under a more polished surface. Progress and diagnostics never corrupt machine stdout. There is no telemetry, implicit network request, automatic update check, or hidden write. UI formatting remains a thin layer over the Rust library and adds no second parser or policy path.
 
 ## Documentation capture policy
 
