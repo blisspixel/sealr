@@ -1,18 +1,20 @@
 # Near-term execution plan
 
-Updated 2026-12-15.
+Updated 2026-12-23.
 
-This source tree targets Alpha.20. The completed publisher, artifact replay,
-migration, and assurance increments are recorded below. Repeated-read phases
-are measured in the [phase observation](repeated-read-phases.md). The next
-implementation question is lifecycle closure. Technical acceptance criteria
-govern progress; external maintainer participation and independent human review
-are not dependencies.
+This source tree targets Alpha.21. The completed publisher, artifact replay,
+migration, TAR v2 compatibility, archive ratio budget, batch chunk-read, and
+ext4 block-log replay increments are recorded below. The remaining execution
+work is cross-filesystem power-loss evidence beyond Linux `ext4`, repeated
+hostile race testing, genuine scheduled assurance accumulation under the
+ten-distinct-commit rule, and a scoped 1.0 freeze proposal. Technical
+acceptance criteria govern progress; external maintainer participation and
+independent human review are not dependencies.
 
 Earlier remote tags, releases, and run identities are retired. Historical
 reports do not establish current artifact availability or qualification; all
 six active assurance histories restart at zero. New downstream acquisition
-must use Alpha.20 source. Published native archives are Alpha.20. See [distribution history](distribution-history.md).
+must use Alpha.21 source. Published native archives remain Alpha.20 until Alpha.21 artifacts exist. See [distribution history](distribution-history.md).
 
 ## Completed consumer and automation increments
 
@@ -38,83 +40,36 @@ must use Alpha.20 source. Published native archives are Alpha.20. See [distribut
 
 The [iteration record](autonomous-improvement.md) preserves exact validation
 scope, source-built versus released artifacts, and historical Alpha.15 pins.
-Neither local tests nor an older release's CI establish Alpha.20 remote results.
+Neither local tests nor an older release's CI establish Alpha.21 remote results.
 
-## 1. Repeated-read phases are measured
+## 1. Repeated-read phases, chunk Merkle binding, and batch reads
 
 The [controlled repeated-read observation](capability-reuse-experiment.md#controlled-repeated-read-observation)
-completed 14 cases and 224 reads with released Alpha.15. Its eight-member,
-363,559-byte working set was read twice per case. After one discarded warmup
-pair, six measured pairs alternated strategy order. Median totals for 16 calls
-were 3.685663 seconds without retention and 0.000056 seconds with retention.
-Returned-byte digest checks and initial admission are outside those read totals.
+and [phase observation](repeated-read-phases.md) identified full-file hashing and
+worker process setup as the dominant unretained costs. Alpha.21 ships 64 KiB
+touched-chunk SHA-256 Merkle binding (`sealr.source-chunk-merkle.v1`) and
+`VerifiedArchive::read_members_batch` (bounded to 64 members / 63 MiB) to
+amortize both costs on unretained Linux supervised reads while keeping every
+semantic identity, complete member verification, byte cap, and mutation check.
 
-Retention bypasses source binding, plan checks, worker setup, and streaming
-work together. The result supports the existing bounded retention API for this
-small known working set. It does not identify which unretained phase dominates,
-measure cold-cache behavior, or establish full-installation performance.
+## 2. Lifecycle, compatibility, and assurance evidence shipped in Alpha.21
 
-The separate diagnostic is recorded in the [phase observation](repeated-read-phases.md).
-It measures source hashing, plan validation, worker setup, and payload
-verification under a fixed protocol. On the small fixture, worker setup
-dominates. On the wide fixture, repeated full-file hashing dominates, including
-two child snapshot constructions that are counted inside worker setup. No
-runtime change is selected from that evidence. The observation meets this
-acceptance:
+`FlushOnly`, `MemberSync`, and `sealr.policy.v12` `DirectorySync` keep their
+exact policy encodings and semantics. [Abandoned-stage ownership](abandoned-stage.md)
+and [publication-crash.md](publication-crash.md) are joined by rootless QEMU
+`blklogwrites` `ext4` [crash-state replay](power-loss-replay.md)
+(`sealr.power-loss-replay.v1`), proving zero partial states across abrupt
+power-cut boundaries under `directory-sync` `data=ordered`. Six opt-in
+[TAR v2 profiles](profiles/tar-v2-profiles.md) and a pinned 1,500-artifact
+[census pilot](tar-compatibility-pilot.md) raise real package compatibility,
+`sealr.policy.v13` adds opt-in `archive_ratio_budget` with a 13th Kani proof,
+and 16 bounded fuzz jobs pair with the offline
+[ZIP32 differential oracle](zip32-differential-oracle.md).
 
-- Pin exact source, native artifacts, consumer code, inputs, and output hashes.
-- Record diagnostic changes separately from the released-helper baseline.
-- Bound cases, total time, child output, file writes, and cleanup; mark partial
-  observations incomplete.
-- Control repetitions and strategy order and report raw observations and ranges.
-- Preserve source, tree, artifact, plan, and evidence identities, complete member
-  verification, byte limits, mutation detection, stream completion, and reap.
-- Explain the measured contribution before proposing a private validated read
-  authority, process pooling, or another runtime change.
-
-## 2. Define and test the remaining lifecycle contract
-
-`FlushOnly` and `MemberSync` select existing completed-member behavior. Both
-retain private staging and native no-replace publication. Neither syncs
-directories or promises power-loss durability. Process death at the rename is
-a separate contract and does not change these modes.
-
-[Abandoned-stage ownership](abandoned-stage.md) records the current proof and
-the recovery rule. Live cleanup and publication use the retained stage
-capability. Tests cover identity substitution, exhausted cleanup, and a later
-materialization that preserves the abandoned stage, a lookalike, a link, an
-unrelated file, and a pre-existing directory. No cleanup lists a filename
-pattern.
-
-Failed cleanup returns `sealr.stage-retention.v1` on the outcome and nowhere
-in the receipt. Linux and macOS record a device and inode. Windows records
-`sealr.windows-file-id.v1` and checks it through a newly opened handle that
-also passes DACL verification. `with_stage_retention_path` writes that record
-to a caller-chosen file after the stage exists and removes the file when the
-stage is removed or published. A process killed after the write leaves the
-file; a process killed before the write still has no record.
-`recover_abandoned_stage` removes that one opened directory when the parent is
-admitted again, the exact component opens without following links, and the
-witness matches. A mismatch, a link, or a failed DACL check leaves the object.
-
-`Durability::DirectorySync` on `sealr.policy.v12` is the directory-sync contract.
-It includes member-file sync, then syncs every staged directory with children
-before parents, then syncs the destination parent after the no-replace rename.
-The receipt says `directory-sync` only when that parent sync succeeds. A parent
-sync failure stays `committed`, reports `member-sync`, and records the finding.
-A staged-directory sync failure does not publish. v1 through v11 reject the
-field. `FlushOnly` and `MemberSync` do not sync directories. Directory sync is
-not power-loss durability. Process death at the rename is
-[publication-crash.md](publication-crash.md) and does not change this mode.
-
-The flate2 1.1.10, lzma-rust2 0.25.0, and crc32fast 1.5.4 closure is current.
-Process death immediately before and after publication is
-[publication-crash.md](publication-crash.md). Broader recovery at stage
-creation, writes, audit, and cleanup, including hostile renames, links, and
-substituted directories, remains later work. The publication-crash tests
-already keep an unrelated neighbor and a same-shaped lookalike. Power-loss
-durability still needs its own contract and fault evidence. Do not add that
-claim by renaming an existing flush mode.
+Remaining lifecycle work: extend block-level crash-state replay beyond Linux
+`ext4` (`xfs`, `btrfs`, macOS APFS `F_FULLFSYNC`, Windows NTFS storage flush)
+and add repeated hostile concurrent filesystem race stress. Do not alter existing
+named durability modes.
 
 ## 3. Coordinate dependency maintenance and assurance history
 
@@ -155,12 +110,12 @@ optional independent-adoption contract.
 
 ## Execution and spending
 
-Section 1 already meets its acceptance. This tree is Alpha.20. Directory sync
-is the v12 contract above. Process-crash publication is
-[publication-crash.md](publication-crash.md). The remaining lifecycle gap in
-this queue is power-loss durability. Repeated hostile race testing remains
-unfinished. No additional parser, hosted UI, binding, or backend is part of
-that increment.
+Section 1 now ships chunk Merkle binding and `read_members_batch`. This tree is
+Alpha.21. `ext4` block-log crash-state replay is in
+[power-loss-replay.md](power-loss-replay.md). Remaining work is cross-filesystem
+power-loss evidence, repeated hostile race testing, scheduled assurance
+history accumulation, and a scoped 1.0 freeze proposal. No additional parser,
+hosted UI, binding, or backend is part of that increment.
 
 Use local computation, cached artifacts, free public documentation, and ordinary
 public CI. External purchases stay at $0 by default and never exceed the $5

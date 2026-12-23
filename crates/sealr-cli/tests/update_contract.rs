@@ -656,10 +656,10 @@ fn already_current_release_exits_zero_and_leaves_bundle_untouched() {
     let bundle = run.path.join("bundle");
     let (exe, exe_sha) = create_disposable_bundle(&bundle);
 
-    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.20", "v20");
+    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.21", "v21");
     let sums = format!("{}  {archive_name}\n", sealr::hex_sha256(&archive_bytes)).into_bytes();
     let releases = serde_json::json!([[release_json(
-        "v0.1.0-alpha.20",
+        "v0.1.0-alpha.21",
         false,
         true,
         true,
@@ -694,12 +694,12 @@ fn check_only_reports_prerelease_and_url_without_modifying_files() {
     let bundle = run.path.join("bundle");
     let (exe, exe_sha) = create_disposable_bundle(&bundle);
 
-    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.21", "v21");
+    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.22", "v22");
     let sums = format!("{}  {archive_name}\n", sealr::hex_sha256(&archive_bytes)).into_bytes();
     // Include a higher draft release that must be skipped.
     let releases = serde_json::json!([[
         release_json(
-            "v0.1.0-alpha.22",
+            "v0.1.0-alpha.23",
             true,
             true,
             false,
@@ -708,7 +708,7 @@ fn check_only_reports_prerelease_and_url_without_modifying_files() {
             &sums
         ),
         release_json(
-            "v0.1.0-alpha.21",
+            "v0.1.0-alpha.22",
             false,
             true,
             true,
@@ -727,11 +727,11 @@ fn check_only_reports_prerelease_and_url_without_modifying_files() {
         String::from_utf8_lossy(&human.stderr)
     );
     let stdout = String::from_utf8(human.stdout).unwrap();
-    assert!(stdout.contains("0.1.0-alpha.20"), "{stdout}");
-    assert!(stdout.contains("v0.1.0-alpha.21"), "{stdout}");
+    assert!(stdout.contains("0.1.0-alpha.21"), "{stdout}");
+    assert!(stdout.contains("v0.1.0-alpha.22"), "{stdout}");
     assert!(stdout.contains("prerelease (preview"), "{stdout}");
     assert!(
-        stdout.contains("https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.21"),
+        stdout.contains("https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.22"),
         "{stdout}"
     );
     assert!(
@@ -760,7 +760,7 @@ fn non_immutable_draft_only_and_downgrade_are_refused_with_untouched_sentinel() 
     let non_imm = MockScenario::create(
         &non_imm_dir,
         serde_json::json!([[release_json(
-            "v0.1.0-alpha.21",
+            "v0.1.0-alpha.22",
             false,
             true,
             false,
@@ -782,7 +782,7 @@ fn non_immutable_draft_only_and_downgrade_are_refused_with_untouched_sentinel() 
     let draft = MockScenario::create(
         &draft_dir,
         serde_json::json!([[release_json(
-            "v0.1.0-alpha.21",
+            "v0.1.0-alpha.22",
             true,
             true,
             false,
@@ -797,7 +797,7 @@ fn non_immutable_draft_only_and_downgrade_are_refused_with_untouched_sentinel() 
     assert!(String::from_utf8_lossy(&out_draft.stderr).contains("no published immutable release"));
     assert_bundle_untouched(&bundle, &exe_sha);
 
-    // Downgrade (older release v0.1.0-alpha.17 < running 0.1.0-alpha.20).
+    // Downgrade (older release v0.1.0-alpha.17 < running 0.1.0-alpha.21).
     let (old_name, old_bytes) = build_host_release_archive("0.1.0-alpha.17", "v17");
     let old_sums = format!("{}  {old_name}\n", sealr::hex_sha256(&old_bytes)).into_bytes();
     let downgrade_dir = run.path.join("case-downgrade");
@@ -830,10 +830,10 @@ fn verified_release_with_matching_checksum_and_attestation_installs_in_place() {
     let bundle = run.path.join("bundle");
     let (exe, _exe_sha) = create_disposable_bundle(&bundle);
 
-    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.21", "v21");
+    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.22", "v22");
     let sums = format!("{}  {archive_name}\n", sealr::hex_sha256(&archive_bytes)).into_bytes();
     let releases = serde_json::json!([[release_json(
-        "v0.1.0-alpha.21",
+        "v0.1.0-alpha.22",
         false,
         true,
         true,
@@ -878,7 +878,7 @@ fn verified_release_with_matching_checksum_and_attestation_installs_in_place() {
         "{calls}"
     );
     assert!(
-        calls.contains("--source-ref refs/tags/v0.1.0-alpha.21"),
+        calls.contains("--source-ref refs/tags/v0.1.0-alpha.22"),
         "{calls}"
     );
     assert!(
@@ -888,20 +888,20 @@ fn verified_release_with_matching_checksum_and_attestation_installs_in_place() {
     assert!(calls.contains("--deny-self-hosted-runners"), "{calls}");
     assert!(calls.contains("--format json"), "{calls}");
 
-    // Confirm the bundle files were replaced with the verified v21 payload.
+    // Confirm the bundle files were replaced with the verified v22 payload.
     assert_eq!(
         fs::read(bundle.join(cli_exe_name())).unwrap(),
-        b"NEW-SEALR-v21"
+        b"NEW-SEALR-v22"
     );
     assert_eq!(
         fs::read(bundle.join(verifier_exe_name())).unwrap(),
-        b"NEW-VERIFIER-v21"
+        b"NEW-VERIFIER-v22"
     );
-    assert_eq!(fs::read(bundle.join("README.md")).unwrap(), b"readme v21\n");
+    assert_eq!(fs::read(bundle.join("README.md")).unwrap(), b"readme v22\n");
     if is_linux_target() {
         assert_eq!(
             fs::read(bundle.join("libexec/sealr/sealr-worker")).unwrap(),
-            b"NEW-WORKER-v21"
+            b"NEW-WORKER-v22"
         );
         #[cfg(unix)]
         {
@@ -940,10 +940,10 @@ fn matching_checksum_with_unavailable_or_invalid_provenance_refuses_and_keeps_se
     let bundle = run.path.join("bundle");
     let (exe, exe_sha) = create_disposable_bundle(&bundle);
 
-    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.21", "v21");
+    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.22", "v22");
     let sums = format!("{}  {archive_name}\n", sealr::hex_sha256(&archive_bytes)).into_bytes();
     let releases = serde_json::json!([[release_json(
-        "v0.1.0-alpha.21",
+        "v0.1.0-alpha.22",
         false,
         true,
         true,
@@ -1015,10 +1015,10 @@ fn mismatched_sha256_refuses_before_provenance_and_keeps_sentinel() {
     let bundle = run.path.join("bundle");
     let (exe, exe_sha) = create_disposable_bundle(&bundle);
 
-    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.21", "v21");
+    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.22", "v22");
     let sums = format!("{}  {archive_name}\n", sealr::hex_sha256(&archive_bytes)).into_bytes();
     let releases = serde_json::json!([[release_json(
-        "v0.1.0-alpha.21",
+        "v0.1.0-alpha.22",
         false,
         true,
         true,
@@ -1052,10 +1052,10 @@ fn non_tty_and_no_input_without_yes_cancel_before_download_and_keep_sentinel() {
     let bundle = run.path.join("bundle");
     let (exe, exe_sha) = create_disposable_bundle(&bundle);
 
-    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.21", "v21");
+    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.22", "v22");
     let sums = format!("{}  {archive_name}\n", sealr::hex_sha256(&archive_bytes)).into_bytes();
     let releases = serde_json::json!([[release_json(
-        "v0.1.0-alpha.21",
+        "v0.1.0-alpha.22",
         false,
         true,
         true,
@@ -1092,10 +1092,10 @@ fn source_checkout_reports_cargo_rebuild_instructions_and_never_mutates() {
     fs::copy(env!("CARGO_BIN_EXE_sealr"), &exe).unwrap();
     let exe_sha = sealr::hex_sha256(&fs::read(&exe).unwrap());
 
-    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.21", "v21");
+    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.22", "v22");
     let sums = format!("{}  {archive_name}\n", sealr::hex_sha256(&archive_bytes)).into_bytes();
     let releases = serde_json::json!([[release_json(
-        "v0.1.0-alpha.21",
+        "v0.1.0-alpha.22",
         false,
         true,
         true,
@@ -1321,10 +1321,10 @@ fn interactive_tty_confirmation_declines_without_changes_and_accepts_verified_in
     let bundle = run.path.join("bundle");
     let (exe, exe_sha) = create_disposable_bundle(&bundle);
 
-    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.21", "v21");
+    let (archive_name, archive_bytes) = build_host_release_archive("0.1.0-alpha.22", "v22");
     let sums = format!("{}  {archive_name}\n", sealr::hex_sha256(&archive_bytes)).into_bytes();
     let releases = serde_json::json!([[release_json(
-        "v0.1.0-alpha.21",
+        "v0.1.0-alpha.22",
         false,
         true,
         true,
@@ -1350,15 +1350,14 @@ fn interactive_tty_confirmation_declines_without_changes_and_accepts_verified_in
 
     // Accepting at the interactive prompt runs verification and installs.
     let accepted = run_on_pty(&exe, &work, &["update"], &scenario, "y\n");
-    assert_eq!(
-        accepted.status.code(),
-        Some(0),
+    assert!(
+        accepted.status.code() == Some(0),
         "stdout={} stderr={}",
         String::from_utf8_lossy(&accepted.stdout),
         String::from_utf8_lossy(&accepted.stderr)
     );
     assert_eq!(
         fs::read(bundle.join(cli_exe_name())).unwrap(),
-        b"NEW-SEALR-v21"
+        b"NEW-SEALR-v22"
     );
 }

@@ -2,7 +2,7 @@
 
 [package]
 name = "sealr"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 edition = "2024"
 # Kani 0.67.0 compiles with Rust 1.93. Required CI compiles the product
 # with the workspace toolchain. This pin is the proof compiler, not the MSRV.

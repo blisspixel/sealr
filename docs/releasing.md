@@ -18,7 +18,7 @@ Before creating a tag:
 1. Update the workspace version, lockfile, changelog, release notes, workflow `RELEASE_VERSION`, and promotion-script constants together.
 2. Confirm the local checkout, `origin/main`, and intended release commit are identical and clean.
 3. Confirm every protected `main` check passed on that exact commit.
-4. Dispatch the fuzz workflow for that exact commit and require all fourteen named bounded jobs in the release workflow to pass.
+4. Dispatch the fuzz workflow for that exact commit and require all sixteen named bounded jobs in the release workflow to pass.
 5. Confirm there are no open release-blocking pull requests or security advisories.
 6. Confirm every action in the release workflow is pinned to a reviewed full commit hash.
 7. Run the walkthrough, asset verification, ordinary CI gates, and actionlint from a clean checkout.
@@ -73,10 +73,10 @@ if ($LASTEXITCODE -ne 0 -or $releaseCommit -notmatch '^[0-9a-f]{40}$') { throw '
 $draftRequest = New-TemporaryFile
 try {
   $draftPayload = [ordered]@{
-    tag_name = 'v0.1.0-alpha.20'
+    tag_name = 'v0.1.0-alpha.21'
     target_commitish = $releaseCommit
-    name = 'sealr 0.1.0-alpha.20: lifecycle contracts, verified updates, and bounded proofs'
-    body = [IO.File]::ReadAllText((Join-Path $PWD 'docs/releases/v0.1.0-alpha.20.md'))
+    name = 'sealr 0.1.0-alpha.21: TAR v2 profiles, batch chunk reads, power-loss replay, and hardening'
+    body = [IO.File]::ReadAllText((Join-Path $PWD 'docs/releases/v0.1.0-alpha.21.md'))
     draft = $true
     prerelease = $true
   } | ConvertTo-Json
@@ -92,13 +92,13 @@ try {
 Read back the numeric release ID, owner, exact title and body, empty asset set,
 and draft/prerelease state. If the request is ambiguous or a draft already
 exists, verify it rather than creating another release. Then create an annotated
-tag at the verified commit and push only `refs/tags/v0.1.0-alpha.20`.
+tag at the verified commit and push only `refs/tags/v0.1.0-alpha.21`.
 
 The tag workflow:
 
 1. verifies the annotated tag, workspace version, clean checkout, and identity with current `main`;
 2. waits for the exact `main` CI run at that commit and requires all six promotion jobs to succeed; the later promotion script separately verifies the stable `Required CI` branch-protection check and live protection rules;
-3. requires all fourteen successful bounded fuzz campaigns on that exact commit;
+3. requires all sixteen successful bounded fuzz campaigns on that exact commit;
 4. tests optimized workspace builds on standard Ubuntu, Windows, and macOS runners;
 5. builds and packages the native CLI and independent evidence verifier with README, changelog, the Apache-2.0 project license, and the verified target-specific third-party license bundle, including upstream root notice and copyright files;
 6. extracts every package, checks both executables' version and help output, and proves canonical producer-verifier success plus tamper refusal;
@@ -152,7 +152,7 @@ The final operator record includes the release URL and ID, tag commit, CI run ID
 
 ## Publish the source crate for the pilot
 
-> Status as of 2026-12-15: Alpha.20 is published as a GitHub-only immutable prerelease (`v0.1.0-alpha.20`, commit `47cb66a899cce692f2c361df98a68aab896ce6ec`); no registry pilot release is assigned or published. Alpha.13 is a verified technical baseline, not the upload candidate. Its immutable packaged README says it is GitHub-only, so it must not be retroactively published to crates.io. The GitHub release workflow and `publish_release.ps1` do not publish source crates.
+> Status as of 2026-12-23: Alpha.21 is planned as GitHub-only; no registry pilot release is assigned or published. Alpha.20 remains the published native prerelease until Alpha.21 artifacts exist. Alpha.13 is a verified technical baseline, not the upload candidate. Its immutable packaged README says it is GitHub-only, so it must not be retroactively published to crates.io. The GitHub release workflow and `publish_release.ps1` do not publish source crates.
 
 Define the exact technical consumer scope before assigning a new prerelease; adopter recruitment is optional. The candidate must update its workspace version, lockfile, copied handoff pin, changelog, release notes, release workflow constants, and current source pins in the [adopter contract](adopter-pilot.md) together without rewriting historical baseline digests. Its tagged README must accurately describe both the crates.io source distribution and matching authenticated native release. Required CI and the ordinary GitHub release process must pass before source upload. Existing authorization can drive these steps without another human approval checkpoint.
 

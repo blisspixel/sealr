@@ -6,6 +6,34 @@ The project is in initial development. Compatibility may change between preview 
 
 ## [Unreleased]
 
+## [0.1.0-alpha.21] - 2026-12-23
+
+### Added
+
+- Added six explicit TAR v2 compatibility profiles (`tar-ustar-v2`, `tar-gzip-ustar-v2`, `tar-pax-v2`, `tar-gzip-pax-v2`, `tar-gnu-longname-v2`, `tar-gzip-gnu-longname-v2`) with immutable digests (`sealrTreeV13`/`sealrTreeV14` for PAX `mtime`), accepting leading-zero 7-digit TAR header checksums (`git archive`, `npm pack`, `maturin`) and recorded-only PAX `mtime` metadata (never applied to destination files) while keeping TAR v1 profiles frozen and authenticated worker execution fail-closed ([docs/profiles/tar-v2-profiles.md](docs/profiles/tar-v2-profiles.md)).
+- Recorded the pinned 1,500-artifact TAR compatibility pilot (`tools/tar-inventory-v1`, [docs/tar-compatibility-pilot.md](docs/tar-compatibility-pilot.md)) across 1,000 PyPI sdists and 500 crates.io crates, raising gzip-TAR admission from `26.3%` (`v1`) to `65.0%` (`v2`, `96.6%` on PyPI sdists) and documenting `tar.numeric` blockers (`uid`/`gid` NUL fields and `S_IFREG` bits in `mode`).
+- Added `sealr.policy.v13` (`Policy::default_v13()`, `PolicyDocumentV13`, `RatioScope::Archive`) with opt-in `archive_ratio_budget` enforcing archive-total ratio caps alongside `ARCHIVE_RATIO_MEMBER_CEILING = 1032` while preserving v1 through v12 bytes and digests, plus the thirteenth bounded Kani 0.67.0 harness `ratio.archive-budget.v1`.
+- Added 64 KiB touched-chunk SHA-256 Merkle binding (`sealr.source-chunk-merkle.v1`, `VerifiedArchive::source_chunk_root`) and bounded batch capability reads (`VerifiedArchive::read_members_batch`, up to 64 members and 63 MiB) to amortize unretained Linux supervised reads while preserving full verification and byte ceilings.
+- Added the rootless QEMU `blklogwrites` `ext4` crash-state replay harness (`tools/power-loss-replay`, `tests/power-loss-replay/init`, `scripts/verify_power_loss_replay.sh`, `.github/workflows/power-loss-replay.yml`, `docs/power-loss-replay.md`, `sealr.power-loss-replay.v1`) verifying zero partial states across `directory-sync`, `member-sync`, and `flush-only` scenarios plus a `debugfs` negative control.
+- Added `zip32_strict_ascii_v1` and `zip32_portable_utf8_v1` public libFuzzer targets (expanding release-gated fuzzing from 14 to 16 bounded jobs), ClusterFuzzLite scheduled batch/prune workflows (`cflite-batch.yml`, `cflite-prune.yml`), and the offline `sealr-zip32-differential-oracle` against pinned `zip 9.2.2` ([docs/zip32-differential-oracle.md](docs/zip32-differential-oracle.md)).
+
+### Fixed
+
+- Rejected Windows reparse-point (`0x0400`) and device (`0x0040`) attributes, Unix symlinks and special files, conflicting `S_IFDIR`/`S_IFREG` bits, setuid/setgid/sticky bits, and duplicate `K_SIZE` / `K_CRC` / time / `K_WIN_ATTRIBUTES` header records in `crates/sealr/src/sevenz.rs`.
+- Enforced `MAX_ISOLATED_READ_BYTES` on isolated capability reads in `crates/sealr/src/verified.rs` and clamped Linux supervised `max_bytes` bounds.
+- Bound ZIP32 compressed payload slices strictly to `declared_comp_size` in `crates/sealr/src/covering.rs` and cross-checked XZ index records, filter/dictionary headers, declared block sizes, and padding in `crates/sealr/src/xz.rs`.
+- Fixed worker abort/cleanup races and Unix permission atomicity in `crates/sealr/src/materialize.rs`, `crates/sealr/src/supervised.rs` (`openat2` with `RESOLVE_BENEATH | RESOLVE_NO_SYMLINKS | RESOLVE_NO_MAGICLINKS` for worker manifests), and `crates/sealr/src/worker_protocol/linux.rs` / `supervised/linux.rs` (`EINTR` retries and `POLLERR`/`POLLNVAL` pipe fast-fail).
+- Re-verified `outcome.receipt.source.sha256() == Some(expected_sha256)` after reopening downloaded update bundles in `crates/sealr-cli/src/update.rs`, enforced `0o700` Unix temp directories, and discarded newly created non-canonical `--view`/`--receipt` files on write failure in `crates/sealr-cli/src/main.rs`.
+- Tightened `tools/power-loss-replay` superblock truncation/nonzero `data_len` validation, `debugfs -R` path safety checks, and missing/extra directory detection.
+
+### Security
+
+- Extended the Linux worker seccomp denylist in `tools/worker-bootstrap/src/seccomp.rs` with 29 additional outward syscall denials (`ptrace`, `process_vm_*`, `pidfd_*`, `kill`, `io_uring_*`, `userfaultfd`, `bpf`, `perf_event_open`, `open_by_handle_at`, `seccomp`, keyrings, SysV/POSIX IPC queues, `fallocate`, `utimensat`, `rmdir`) plus 6 inert runtime probes.
+
+### Changed
+
+- Improved `sealr update` authentication error guidance for signed-out `gh` (`exit 4`) and HTTP errors, updated brand SVGs and terminal walkthrough assets from teal to cobalt/sky accents (`#1d4ed8` / `#93c5fd`), and eliminated `cargo::unused_dependencies` warnings and em dashes in generator scripts (`docs/tcb-report.md` refreshed at `52095` runtime lines and `57` runtime `unsafe` uses without external crate changes).
+
 ## [0.1.0-alpha.20] - 2026-12-15
 
 ### Security
@@ -567,7 +595,8 @@ First public development preview of the ZIP boundary.
 
 This preview is not a production-ready security boundary and has not received an external security audit. See the security limitations in the README and the reporting policy in `SECURITY.md` before evaluating it.
 
-[Unreleased]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.20...HEAD
+[Unreleased]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.21...HEAD
+[0.1.0-alpha.21]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.20...v0.1.0-alpha.21
 [0.1.0-alpha.20]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.19...v0.1.0-alpha.20
 [0.1.0-alpha.19]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.18...v0.1.0-alpha.19
 [0.1.0-alpha.18]: https://github.com/blisspixel/sealr/compare/v0.1.0-alpha.17...v0.1.0-alpha.18

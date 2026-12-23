@@ -22,6 +22,7 @@ silently give the same bytes a different meaning.
 Download the published native Linux, macOS, or Windows archive from
 [`v0.1.0-alpha.20`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.20)
 and [verify the release](docs/release-verification.md) before running it.
+This source tree is `v0.1.0-alpha.21` and does not yet have native release artifacts.
 
 ```sh
 # On a terminal this prints a one-line summary. A pipe or --json keeps JSON.
@@ -69,15 +70,18 @@ materialization, both themes, and reproduction instructions.
 
 ## Current status
 
-This source tree targets `v0.1.0-alpha.20`, built with Rust 1.100. It adds
-abandoned-stage ownership and recovery, opt-in policy v12 directory sync, the
-publication-crash contract, bounded compressed TAR decode caps and streaming XZ
-and 7z integrity checks, twelve bounded Kani harnesses, and verified on-demand
-updates via `sealr update`. Real bombs still fail `quota.ratio`, and the default
-`max_ratio` stays 100. The
-[Alpha.20 release notes](docs/releases/v0.1.0-alpha.20.md) describe this source
-tree. Published native archives are
-[`v0.1.0-alpha.20`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.20).
+This source tree targets `v0.1.0-alpha.21`, built with Rust 1.100. It adds six
+opt-in TAR v2 compatibility profiles with a 1,500-artifact census pilot, opt-in
+archive-level ratio budgets in `sealr.policy.v13` paired with a thirteenth
+bounded Kani proof, 64 KiB touched-chunk Merkle binding with bounded batch reads,
+ZIP32 fuzz targets and an offline differential oracle, a rootless QEMU `ext4`
+crash-state replay harness, and defense-in-depth hardening across parsers,
+worker seccomp filtering, materialization recovery, and `sealr update`. Real
+bombs still fail `quota.ratio`, and the default `max_ratio` stays 100. The
+[Alpha.21 release notes](docs/releases/v0.1.0-alpha.21.md) describe this source
+tree. Published native archives remain
+[`v0.1.0-alpha.20`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.20)
+until Alpha.21 artifacts exist.
 [Release verification](docs/release-verification.md) checksums those published
 archives.
 
@@ -100,24 +104,22 @@ supported formats, the explicit Linux worker, resource limits, and open gaps.
 
 ## What comes next
 
-Repeated-read phases are recorded in
-[repeated-read phases](docs/repeated-read-phases.md). The
-[abandoned-stage contract](docs/abandoned-stage.md) is current: a live
-operation acts on the retained stage capability, and a later call does not
-delete a stage by filename. Failed cleanup on Linux, macOS, and Windows can
-return a separate stage-retention record, and recovery removes that one
-directory only when the record is presented again. A caller can ask for that
-record to be written to a path while the stage exists; a killed process leaves
-that file and no other record. Windows records a file identifier and checks it
-through a newly opened handle that also passes DACL verification. Directory
-sync is an opt-in `sealr.policy.v12` selection: it syncs the staged directories
-and the destination parent, and it does not claim power-loss durability.
-Process death at the no-replace rename is the separate
-[publication-crash contract](docs/publication-crash.md). `FlushOnly` and
-`MemberSync` are unchanged. The zip 9.2.2 and Poetry
-fixture dependency closure is current. The flate2 1.1.10, lzma-rust2 0.25.0,
-and crc32fast 1.5.4 closure is current. Additional formats remain
-deferred. The
+Unretained Linux supervised capability reads now authenticate against 64 KiB
+touched-chunk SHA-256 Merkle commitments (`sealr.source-chunk-merkle.v1`) and
+support bounded multi-member batches via `VerifiedArchive::read_members_batch`
+after [repeated-read phase attribution](docs/repeated-read-phases.md). The
+[abandoned-stage contract](docs/abandoned-stage.md),
+[publication-crash contract](docs/publication-crash.md), and opt-in
+`sealr.policy.v12` directory sync are joined by rootless QEMU `blklogwrites`
+block-level `ext4` crash-state replay in
+[block-level crash-state replay](docs/power-loss-replay.md). Cross-filesystem
+crash evidence beyond `ext4`, repeated hostile race stress, and genuine
+ten-distinct-commit scheduled assurance accumulation stay next. Six opt-in
+[TAR v2 profiles](docs/profiles/tar-v2-profiles.md) extend real package
+compatibility under explicit opt-in without mutating v1 identities or worker
+semantics. Sixteen bounded libFuzzer jobs and the offline
+[ZIP32 differential oracle](docs/zip32-differential-oracle.md) continuously
+probe admitted-set consistency against `zip 9.2.2`. The
 [iteration record](docs/autonomous-improvement.md) preserves the historical
 artifact pins, exact measurements, and completed migration evidence.
 
