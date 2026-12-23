@@ -41,7 +41,7 @@ font download, script, external reference, or network connection. View the
 | Text | `#162724` | `#eef6f3` |
 | Secondary text | `#53675f` | `#a6bbb1` |
 | Border | `#d9e3dd` | `#34483e` |
-| Brand accent | `#0f766e` | `#5eead4` |
+| Brand accent | `#1d4ed8` | `#93c5fd` |
 
 Use a system sans serif for explanations and a system monospace for commands,
 paths, identities, and measured values. Keep headings short, body text readable,
