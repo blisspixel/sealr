@@ -2989,6 +2989,15 @@ fn checked_range_end(range: ByteRange, detail: &'static str) -> Result<u64, Find
         .ok_or_else(|| Finding::error(FindingCode::CoveringInconsistent, detail))
 }
 
+/// Check that the ZIP covering geometry is a labeled partition of a snapshot
+/// of length `source_len` without reading any archive bytes or digests.
+pub(crate) fn audit_covering_geometry_fallible<'member>(
+    source_len: u64,
+    ir: &'member ArchiveIR,
+) -> Result<(), CoveringAuditError<'member>> {
+    audit_zip_covering_inner(source_len, ir, None)
+}
+
 pub(crate) fn audit_covering_fallible<'member>(
     snapshot: &SourceSnapshot<'_>,
     ir: &'member ArchiveIR,
@@ -2997,7 +3006,14 @@ pub(crate) fn audit_covering_fallible<'member>(
     if ir.source_digest != *digest {
         return Err(inconsistent("source digest does not match the snapshot"));
     }
+    audit_zip_covering_inner(snapshot.len(), ir, Some(snapshot))
+}
 
+fn audit_zip_covering_inner<'member>(
+    source_len: u64,
+    ir: &'member ArchiveIR,
+    snapshot: Option<&SourceSnapshot<'_>>,
+) -> Result<(), CoveringAuditError<'member>> {
     let covering = ir
         .zip_covering()
         .ok_or_else(|| inconsistent("ZIP covering audit received a non-ZIP IR"))?;
@@ -3026,55 +3042,57 @@ pub(crate) fn audit_covering_fallible<'member>(
     if eocd_cover.end() != comment_cover.start() {
         return Err(inconsistent("EOCD does not abut its comment"));
     }
-    if comment_cover.end() != snapshot.len() {
+    if comment_cover.end() != source_len {
         return Err(inconsistent(
             "covering comment end is not the snapshot length",
         ));
     }
 
-    let mut eocd = [0_u8; 22];
-    snapshot
-        .read_exact_at(covering.eocd.offset, &mut eocd)
-        .map_err(|_| inconsistent("claimed EOCD range is outside the snapshot"))?;
-    if eocd[0..4] != EOCD_SIG {
-        return Err(inconsistent(
-            "claimed EOCD offset does not hold an EOCD signature",
-        ));
-    }
-    let this_disk = le_u16(&eocd, 4);
-    let cd_disk = le_u16(&eocd, 6);
-    let this_count = le_u16(&eocd, 8);
-    let total_count = le_u16(&eocd, 10);
-    let cd_size = u64::from(le_u32(&eocd, 12));
-    let cd_offset = u64::from(le_u32(&eocd, 16));
-    let comment_len = u64::from(le_u16(&eocd, 20));
-    if this_disk != 0 || cd_disk != 0 {
-        return Err(inconsistent("EOCD names a spanned archive"));
-    }
-    if this_count != total_count {
-        return Err(inconsistent(
-            "EOCD this-disk count does not match total count",
-        ));
-    }
-    if u64::from(total_count) != ir.members.len() as u64 {
-        return Err(inconsistent(
-            "EOCD entry count does not match the IR member list",
-        ));
-    }
-    if cd_offset != covering.central_directory.offset {
-        return Err(inconsistent(
-            "EOCD central-directory offset does not match the covering",
-        ));
-    }
-    if cd_size != covering.central_directory.len {
-        return Err(inconsistent(
-            "EOCD central-directory size does not match the covering",
-        ));
-    }
-    if comment_len != covering.comment.len {
-        return Err(inconsistent(
-            "EOCD comment length does not match the covering",
-        ));
+    if let Some(snapshot) = snapshot {
+        let mut eocd = [0_u8; 22];
+        snapshot
+            .read_exact_at(covering.eocd.offset, &mut eocd)
+            .map_err(|_| inconsistent("claimed EOCD range is outside the snapshot"))?;
+        if eocd[0..4] != EOCD_SIG {
+            return Err(inconsistent(
+                "claimed EOCD offset does not hold an EOCD signature",
+            ));
+        }
+        let this_disk = le_u16(&eocd, 4);
+        let cd_disk = le_u16(&eocd, 6);
+        let this_count = le_u16(&eocd, 8);
+        let total_count = le_u16(&eocd, 10);
+        let cd_size = u64::from(le_u32(&eocd, 12));
+        let cd_offset = u64::from(le_u32(&eocd, 16));
+        let comment_len = u64::from(le_u16(&eocd, 20));
+        if this_disk != 0 || cd_disk != 0 {
+            return Err(inconsistent("EOCD names a spanned archive"));
+        }
+        if this_count != total_count {
+            return Err(inconsistent(
+                "EOCD this-disk count does not match total count",
+            ));
+        }
+        if u64::from(total_count) != ir.members.len() as u64 {
+            return Err(inconsistent(
+                "EOCD entry count does not match the IR member list",
+            ));
+        }
+        if cd_offset != covering.central_directory.offset {
+            return Err(inconsistent(
+                "EOCD central-directory offset does not match the covering",
+            ));
+        }
+        if cd_size != covering.central_directory.len {
+            return Err(inconsistent(
+                "EOCD central-directory size does not match the covering",
+            ));
+        }
+        if comment_len != covering.comment.len {
+            return Err(inconsistent(
+                "EOCD comment length does not match the covering",
+            ));
+        }
     }
 
     let mut local_ranges = Vec::new();
@@ -3116,29 +3134,33 @@ pub(crate) fn audit_covering_fallible<'member>(
                 inconsistent("central header is shorter than 46 bytes").on(&member.decoded_name)
             );
         }
-        let mut lfh = [0_u8; 4];
-        snapshot
-            .read_exact_at(source_ranges.local_header.offset, &mut lfh)
-            .map_err(|_| {
-                inconsistent("claimed LFH range is outside the snapshot").on(&member.decoded_name)
-            })?;
-        if lfh != LFH_SIG {
-            return Err(
-                inconsistent("claimed LFH offset does not hold a local-header signature")
-                    .on(&member.decoded_name),
-            );
-        }
-        let mut cdh = [0_u8; 4];
-        snapshot
-            .read_exact_at(source_ranges.central_header.offset, &mut cdh)
-            .map_err(|_| {
-                inconsistent("claimed CDH range is outside the snapshot").on(&member.decoded_name)
-            })?;
-        if cdh != CDH_SIG {
-            return Err(inconsistent(
-                "claimed CDH offset does not hold a central-directory signature",
-            )
-            .on(&member.decoded_name));
+        if let Some(snapshot) = snapshot {
+            let mut lfh = [0_u8; 4];
+            snapshot
+                .read_exact_at(source_ranges.local_header.offset, &mut lfh)
+                .map_err(|_| {
+                    inconsistent("claimed LFH range is outside the snapshot")
+                        .on(&member.decoded_name)
+                })?;
+            if lfh != LFH_SIG {
+                return Err(inconsistent(
+                    "claimed LFH offset does not hold a local-header signature",
+                )
+                .on(&member.decoded_name));
+            }
+            let mut cdh = [0_u8; 4];
+            snapshot
+                .read_exact_at(source_ranges.central_header.offset, &mut cdh)
+                .map_err(|_| {
+                    inconsistent("claimed CDH range is outside the snapshot")
+                        .on(&member.decoded_name)
+                })?;
+            if cdh != CDH_SIG {
+                return Err(inconsistent(
+                    "claimed CDH offset does not hold a central-directory signature",
+                )
+                .on(&member.decoded_name));
+            }
         }
         if !central_cover.contains(central_header) {
             return Err(

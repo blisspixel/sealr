@@ -1068,6 +1068,7 @@ fn member_read_kind(
     match kind {
         crate::MemberReadErrorKind::NotFound => Wheel::NotFound,
         crate::MemberReadErrorKind::NotFile => Wheel::NotFile,
+        crate::MemberReadErrorKind::DuplicatePath => Wheel::LimitExceeded,
         crate::MemberReadErrorKind::LimitExceeded => Wheel::LimitExceeded,
         crate::MemberReadErrorKind::PlatformLimit => Wheel::PlatformLimit,
         crate::MemberReadErrorKind::AllocationFailed => Wheel::AllocationFailed,

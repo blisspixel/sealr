@@ -6,6 +6,7 @@
 mod apply;
 mod bzip2;
 pub mod canonical_json;
+mod chunk_merkle;
 mod covering;
 mod deflate;
 mod findings;
@@ -146,6 +147,7 @@ pub use apply::{
     ApplyOptions, ArchiveSelection, CanonicalEvidence, EnvMeta, MemberView, Outcome, PolicyMeta,
     Receipt, Request, Source, SourceMeta, ToolMeta, Verdict, View, apply, apply_with_options,
 };
+pub use chunk_merkle::{SOURCE_CHUNK_BYTES, SOURCE_CHUNK_TREE_SCHEMA};
 pub use findings::{Finding, FindingCode, FindingHint, Severity};
 pub use identity::{
     OutcomeIdentities, TREE_ENCODING_ID, TREE_ENCODING_V2_ID, TREE_ENCODING_V3_ID,
@@ -237,7 +239,7 @@ pub use supervised::{
     LinuxWorker, SupervisionError, SupervisionErrorKind, apply_supervised, inspect_supervised,
 };
 pub use verified::{
-    MAX_RETENTION_PATH_BYTES, MAX_RETENTION_PATHS, MAX_RETENTION_TOTAL_PATH_BYTES, MemberReadError,
-    MemberReadErrorKind, RetentionPlan, RetentionPlanError, RetentionPlanErrorKind,
-    RetentionStatus, VerifiedArchive,
+    MAX_BATCH_READ_MEMBERS, MAX_BATCH_READ_TOTAL_BYTES, MAX_RETENTION_PATH_BYTES,
+    MAX_RETENTION_PATHS, MAX_RETENTION_TOTAL_PATH_BYTES, MemberReadError, MemberReadErrorKind,
+    RetentionPlan, RetentionPlanError, RetentionPlanErrorKind, RetentionStatus, VerifiedArchive,
 };

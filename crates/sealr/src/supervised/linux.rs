@@ -46,6 +46,7 @@ mod materialize;
 const AUTHORITY_EPOCH_TIMEOUT: Duration = Duration::from_secs(5);
 const KILL_REAP_TIMEOUT: Duration = Duration::from_secs(1);
 const MEMBER_READ_TIMEOUT: Duration = Duration::from_secs(5);
+const BATCH_MEMBER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 const SUPERVISED_JAIL: &str = "landlock-abi3+seccomp-v1";
 const NOT_ENTERED_JAIL: &str = "not-entered";
 
@@ -597,6 +598,10 @@ impl WorkerReadAuthority {
         self.inner.snapshot.digest()
     }
 
+    pub(crate) fn source_chunk_root(&self) -> Option<&str> {
+        self.inner.snapshot.chunk_root_hex()
+    }
+
     pub(crate) fn read_member(
         &self,
         canonical_path: &str,
@@ -613,6 +618,70 @@ impl WorkerReadAuthority {
         self.read_member_with(canonical_path, prefix_cap, true)
     }
 
+    pub(crate) fn read_members_batch(
+        &self,
+        canonical_paths: &[&str],
+        max_member_bytes: u64,
+        max_total_bytes: u64,
+    ) -> Result<Vec<Vec<u8>>, SupervisionError> {
+        if canonical_paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        let batch_deadline = Instant::now() + BATCH_MEMBER_READ_TIMEOUT;
+        let read_operation_id = random_operation_id()?;
+        let authority = MemberReadAuthority::new(
+            self.inner.operation_id,
+            &self.inner.planning,
+            &self.inner.completion,
+        );
+        let (request, expected_list) = worker_runtime::create_member_batch_read_request(
+            &self.inner.snapshot,
+            authority,
+            read_operation_id,
+            canonical_paths,
+            max_member_bytes,
+            max_total_bytes,
+        )
+        .map_err(|detail| SupervisionError::new(SupervisionErrorKind::IntegrityMismatch, detail))?;
+        let _permit = self.inner.coordinator.acquire(batch_deadline)?;
+
+        let mut outputs = Vec::new();
+        outputs
+            .try_reserve_exact(expected_list.len())
+            .map_err(|error| {
+                SupervisionError::new(
+                    SupervisionErrorKind::Internal,
+                    format!("could not reserve batch output vector: {error}"),
+                )
+            })?;
+        for expected in &expected_list {
+            let capacity = usize::try_from(expected.actual_bytes).map_err(|_| {
+                SupervisionError::new(
+                    SupervisionErrorKind::Internal,
+                    "authorized batch member size does not fit this platform",
+                )
+            })?;
+            let mut buffer = Vec::new();
+            buffer.try_reserve_exact(capacity).map_err(|error| {
+                SupervisionError::new(
+                    SupervisionErrorKind::Internal,
+                    format!("could not reserve {capacity} authorized batch bytes: {error}"),
+                )
+            })?;
+            outputs.push(buffer);
+        }
+
+        execute_member_batch_read(
+            &self.inner,
+            read_operation_id,
+            &request,
+            &expected_list,
+            batch_deadline,
+            &mut outputs,
+        )?;
+        Ok(outputs)
+    }
+
     fn read_member_with(
         &self,
         canonical_path: &str,
@@ -626,43 +695,14 @@ impl WorkerReadAuthority {
             &self.inner.planning,
             &self.inner.completion,
         );
-        let request = if prefix {
-            worker_runtime::create_member_prefix_read_request(
-                clone_source(&self.inner.snapshot)?,
-                self.inner.snapshot.len(),
-                authority,
-                read_operation_id,
-                canonical_path,
-                max_bytes,
-            )
-        } else {
-            worker_runtime::create_member_read_request(
-                clone_source(&self.inner.snapshot)?,
-                self.inner.snapshot.len(),
-                authority,
-                read_operation_id,
-                canonical_path,
-                max_bytes,
-            )
-        }
-        .map_err(|detail| SupervisionError::new(SupervisionErrorKind::IntegrityMismatch, detail))?;
-        let expected = if prefix {
-            worker_runtime::validate_member_prefix_read_request(
-                clone_source(&self.inner.snapshot)?,
-                self.inner.snapshot.len(),
-                authority,
-                &request,
-                read_operation_id,
-            )
-        } else {
-            worker_runtime::validate_member_read_request(
-                clone_source(&self.inner.snapshot)?,
-                self.inner.snapshot.len(),
-                authority,
-                &request,
-                read_operation_id,
-            )
-        }
+        let (request, expected) = worker_runtime::create_chunk_bound_member_read_request(
+            &self.inner.snapshot,
+            authority,
+            read_operation_id,
+            canonical_path,
+            max_bytes,
+            prefix,
+        )
         .map_err(|detail| SupervisionError::new(SupervisionErrorKind::IntegrityMismatch, detail))?;
         let _permit = self.inner.coordinator.acquire(deadline)?;
         let capacity = usize::try_from(expected.retained_bytes).map_err(|_| {
@@ -743,16 +783,7 @@ fn execute_member_read(
 ) -> Result<(), SupervisionError> {
     #[cfg(feature = "__internal-phase-trace")]
     let _phase_guard = crate::phase_trace::open(crate::phase_trace::Phase::WorkerSetup);
-    let (control, child_socket) = rustix::net::socketpair(
-        AddressFamily::UNIX,
-        SocketType::SEQPACKET,
-        SocketFlags::CLOEXEC,
-        None,
-    )
-    .map_err(|error| fail(SupervisionErrorKind::Spawn, error))?;
-    configure_supervisor_control(&control)?;
-    let child = spawn_child(&authority.worker.artifact, child_socket)?;
-    let mut child = ChildBoundary::bind_authenticated(child, &control, &authority.worker.artifact)?;
+    let (control, mut child) = spawn_member_read_worker(authority)?;
     let result = execute_member_read_active(
         authority,
         read_operation_id,
@@ -770,19 +801,58 @@ fn execute_member_read(
     result
 }
 
-#[allow(clippy::too_many_arguments)]
-fn execute_member_read_active(
+fn execute_member_batch_read(
     authority: &WorkerReadAuthorityInner,
     read_operation_id: [u8; 16],
     request: &[u8],
-    expected: MemberReadEvidence,
+    expected_list: &[MemberReadEvidence],
+    batch_deadline: Instant,
+    outputs: &mut [Vec<u8>],
+) -> Result<(), SupervisionError> {
+    #[cfg(feature = "__internal-phase-trace")]
+    let _phase_guard = crate::phase_trace::open(crate::phase_trace::Phase::WorkerSetup);
+    let (control, mut child) = spawn_member_read_worker(authority)?;
+    let result = execute_member_batch_read_active(
+        authority,
+        read_operation_id,
+        request,
+        expected_list,
+        batch_deadline,
+        outputs,
+        &control,
+        &mut child,
+    );
+    let result = finish_active_result(result, &mut child);
+    #[cfg(feature = "__internal-phase-trace")]
+    crate::phase_trace::close_open();
+    result
+}
+
+fn spawn_member_read_worker(
+    authority: &WorkerReadAuthorityInner,
+) -> Result<(OwnedFd, ChildBoundary), SupervisionError> {
+    let (control, child_socket) = rustix::net::socketpair(
+        AddressFamily::UNIX,
+        SocketType::SEQPACKET,
+        SocketFlags::CLOEXEC,
+        None,
+    )
+    .map_err(|error| fail(SupervisionErrorKind::Spawn, error))?;
+    configure_supervisor_control(&control)?;
+    let child = spawn_child(&authority.worker.artifact, child_socket)?;
+    let child = ChildBoundary::bind_authenticated(child, &control, &authority.worker.artifact)?;
+    Ok((control, child))
+}
+
+#[allow(clippy::too_many_arguments)]
+fn prepare_member_read_worker_session(
+    authority: &WorkerReadAuthorityInner,
+    read_operation_id: [u8; 16],
     prefix: bool,
-    deadline: Instant,
-    output: &mut Vec<u8>,
+    epoch: EpochDeadline,
     control: &OwnedFd,
     child: &mut ChildBoundary,
 ) -> Result<(), SupervisionError> {
-    let epoch = EpochDeadline::ending_at(AuthorityEpoch::Execution, deadline);
     let mut bootstrap = Frame::new(Kind::Bootstrap, read_operation_id);
     bootstrap.flags = FLAG_MEMBER_READ
         | if prefix { FLAG_MEMBER_PREFIX_READ } else { 0 }
@@ -872,6 +942,30 @@ fn execute_member_read_active(
     {
         return Err(protocol("member-read plan acceptance is inconsistent"));
     }
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_member_read_active(
+    authority: &WorkerReadAuthorityInner,
+    read_operation_id: [u8; 16],
+    request: &[u8],
+    expected: MemberReadEvidence,
+    prefix: bool,
+    deadline: Instant,
+    output: &mut Vec<u8>,
+    control: &OwnedFd,
+    child: &mut ChildBoundary,
+) -> Result<(), SupervisionError> {
+    let epoch = EpochDeadline::ending_at(AuthorityEpoch::Execution, deadline);
+    prepare_member_read_worker_session(
+        authority,
+        read_operation_id,
+        prefix,
+        epoch,
+        control,
+        child,
+    )?;
 
     let completion_descriptor = sealed::create(BlobRole::Completion, &authority.completion)
         .map_err(|error| fail(SupervisionErrorKind::Protocol, error))?;
@@ -909,6 +1003,162 @@ fn execute_member_read_active(
 
     #[cfg(feature = "__internal-phase-trace")]
     crate::phase_trace::switch(crate::phase_trace::Phase::PayloadVerification);
+    let output_reader = open_nonblocking_output_pipe_and_proceed(
+        control,
+        child,
+        epoch,
+        read_operation_id,
+        [expected.actual_bytes, 0, 0, 0],
+    )?;
+
+    let (actual_bytes, actual_crc, actual_sha256) = drain_member_pipe(
+        read_operation_id,
+        expected,
+        Kind::MemberReadResult,
+        0,
+        deadline,
+        output,
+        control,
+        child,
+        output_reader,
+    )?;
+
+    finish_member_read_worker_exit(control, child, read_operation_id, deadline)?;
+    #[cfg(feature = "__internal-phase-trace")]
+    crate::phase_trace::close_open();
+    let read_authority = MemberReadAuthority::new(
+        authority.operation_id,
+        &authority.planning,
+        &authority.completion,
+    );
+    worker_runtime::validate_chunk_bound_member_read_stream_result(
+        &authority.snapshot,
+        read_authority,
+        request,
+        read_operation_id,
+        prefix,
+        actual_bytes,
+        actual_crc,
+        actual_sha256,
+        output.len() as u64,
+    )
+    .map_err(|detail| SupervisionError::new(SupervisionErrorKind::IntegrityMismatch, detail))?;
+    Ok(())
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_member_batch_read_active(
+    authority: &WorkerReadAuthorityInner,
+    read_operation_id: [u8; 16],
+    request: &[u8],
+    expected_list: &[MemberReadEvidence],
+    batch_deadline: Instant,
+    outputs: &mut [Vec<u8>],
+    control: &OwnedFd,
+    child: &mut ChildBoundary,
+) -> Result<(), SupervisionError> {
+    if expected_list.len() != outputs.len() {
+        return Err(protocol(
+            "member-batch-read output buffer count differs from request",
+        ));
+    }
+    let epoch = EpochDeadline::ending_at(AuthorityEpoch::Execution, batch_deadline);
+    prepare_member_read_worker_session(authority, read_operation_id, false, epoch, control, child)?;
+
+    let completion_descriptor = sealed::create(BlobRole::Completion, &authority.completion)
+        .map_err(|error| fail(SupervisionErrorKind::Protocol, error))?;
+    let request_descriptor = sealed::create(BlobRole::MemberBatchReadRequest, request)
+        .map_err(|error| fail(SupervisionErrorKind::Protocol, error))?;
+    let completion_len = sealed::total_len(authority.completion.len())
+        .ok_or_else(|| protocol("member-batch-read completion blob exceeds its envelope"))?;
+    let request_len = sealed::total_len(request.len())
+        .ok_or_else(|| protocol("member-batch-read request blob exceeds its envelope"))?;
+    let mut read = Frame::new(Kind::MemberBatchRead, read_operation_id);
+    read.values = [completion_len, request_len, 0, 0];
+    transport_until(control, child, epoch, libc::POLLOUT, || {
+        send_packet(
+            control,
+            read,
+            &[completion_descriptor.as_fd(), request_descriptor.as_fd()],
+        )
+    })?;
+    let (read_accepted, descriptors) = receive_until(control, child, epoch)?;
+    require_no_descriptors(&descriptors, "member-batch-read authority acceptance")?;
+    if read_accepted.kind == Kind::Error {
+        return Err(worker_error(read_accepted));
+    }
+    if read_accepted.kind != Kind::MemberBatchReadAccepted
+        || read_accepted.operation_id != read_operation_id
+        || read_accepted.flags != 0
+        || read_accepted.values[0] != completion_len
+        || read_accepted.values[1] > i32::MAX as u64
+        || read_accepted.values[2] != request_len
+        || read_accepted.values[3] > i32::MAX as u64
+    {
+        return Err(protocol(
+            "member-batch-read authority acceptance is inconsistent",
+        ));
+    }
+
+    #[cfg(feature = "__internal-phase-trace")]
+    crate::phase_trace::switch(crate::phase_trace::Phase::PayloadVerification);
+    let mut stream_results = Vec::with_capacity(expected_list.len());
+    for (batch_pos, (&expected, output)) in expected_list.iter().zip(outputs.iter_mut()).enumerate()
+    {
+        let member_deadline = (Instant::now() + MEMBER_READ_TIMEOUT).min(batch_deadline);
+        let member_epoch = EpochDeadline::ending_at(AuthorityEpoch::Execution, member_deadline);
+        let output_reader = open_nonblocking_output_pipe_and_proceed(
+            control,
+            child,
+            member_epoch,
+            read_operation_id,
+            [
+                expected.member_index,
+                expected.actual_bytes,
+                batch_pos as u64,
+                0,
+            ],
+        )?;
+        let result = drain_member_pipe(
+            read_operation_id,
+            expected,
+            Kind::MemberBatchReadResult,
+            batch_pos as u64,
+            member_deadline,
+            output,
+            control,
+            child,
+            output_reader,
+        )?;
+        stream_results.push(result);
+    }
+
+    finish_member_read_worker_exit(control, child, read_operation_id, batch_deadline)?;
+    #[cfg(feature = "__internal-phase-trace")]
+    crate::phase_trace::close_open();
+    let read_authority = MemberReadAuthority::new(
+        authority.operation_id,
+        &authority.planning,
+        &authority.completion,
+    );
+    worker_runtime::validate_member_batch_read_stream_results(
+        &authority.snapshot,
+        read_authority,
+        request,
+        read_operation_id,
+        &stream_results,
+    )
+    .map_err(|detail| SupervisionError::new(SupervisionErrorKind::IntegrityMismatch, detail))?;
+    Ok(())
+}
+
+fn open_nonblocking_output_pipe_and_proceed(
+    control: &OwnedFd,
+    child: &mut ChildBoundary,
+    epoch: EpochDeadline,
+    read_operation_id: [u8; 16],
+    values: [u64; 4],
+) -> Result<OwnedFd, SupervisionError> {
     let (output_reader, output_writer) = rustix::pipe::pipe_with(PipeFlags::CLOEXEC)
         .map_err(|error| fail(SupervisionErrorKind::Protocol, error))?;
     let flags = rustix::fs::fcntl_getfl(&output_reader)
@@ -916,39 +1166,46 @@ fn execute_member_read_active(
     rustix::fs::fcntl_setfl(&output_reader, flags | OFlags::NONBLOCK)
         .map_err(|error| fail(SupervisionErrorKind::Protocol, error))?;
     let mut proceed = Frame::new(Kind::Proceed, read_operation_id);
-    proceed.values[0] = expected.actual_bytes;
+    proceed.values = values;
     transport_until(control, child, epoch, libc::POLLOUT, || {
         send_packet(control, proceed, &[output_writer.as_fd()])
     })?;
     drop(output_writer);
+    Ok(output_reader)
+}
 
-    drain_member_read(
-        authority,
-        read_operation_id,
-        request,
-        expected,
-        prefix,
-        deadline,
-        output,
-        control,
-        child,
-        output_reader,
-    )
+fn finish_member_read_worker_exit(
+    control: &OwnedFd,
+    child: &mut ChildBoundary,
+    read_operation_id: [u8; 16],
+    deadline: Instant,
+) -> Result<(), SupervisionError> {
+    let exit = EpochDeadline::ending_at(AuthorityEpoch::WorkerExit, deadline);
+    transport_until(control, child, exit, libc::POLLOUT, || {
+        send_packet(control, Frame::new(Kind::ExitAck, read_operation_id), &[])
+    })?;
+    let status = child.wait_for_exit(exit)?;
+    if !status.success() {
+        return Err(fail(
+            SupervisionErrorKind::WorkerExit,
+            format!("member-read worker exited unsuccessfully as {status}"),
+        ));
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
-fn drain_member_read(
-    authority: &WorkerReadAuthorityInner,
+fn drain_member_pipe(
     read_operation_id: [u8; 16],
-    request: &[u8],
     expected: MemberReadEvidence,
-    prefix: bool,
+    expected_result_kind: Kind,
+    expected_result_tail: u64,
     deadline: Instant,
     output: &mut Vec<u8>,
     control: &OwnedFd,
     child: &mut ChildBoundary,
     output_reader: OwnedFd,
-) -> Result<(), SupervisionError> {
+) -> Result<(u64, u32, [u8; 32]), SupervisionError> {
     let mut eof = false;
     let mut result_observed = false;
     let mut actual_bytes = 0_u64;
@@ -1052,13 +1309,13 @@ fn drain_member_read(
             if frame.kind == Kind::Error {
                 return Err(worker_error(frame));
             }
-            if frame.kind != Kind::MemberReadResult
+            if frame.kind != expected_result_kind
                 || frame.operation_id != read_operation_id
                 || frame.flags != 0
                 || frame.values[0] != expected.member_index
                 || frame.values[1] != expected.actual_bytes
                 || frame.values[2] != u64::from(expected.actual_crc)
-                || frame.values[3] != 0
+                || frame.values[3] != expected_result_tail
                 || result_observed
             {
                 return Err(protocol(
@@ -1080,55 +1337,11 @@ fn drain_member_read(
             "member-read retained output reached EOF at the wrong length",
         ));
     }
-
-    let exit = EpochDeadline::ending_at(AuthorityEpoch::WorkerExit, deadline);
-    transport_until(control, child, exit, libc::POLLOUT, || {
-        send_packet(control, Frame::new(Kind::ExitAck, read_operation_id), &[])
-    })?;
-    let status = child.wait_for_exit(exit)?;
-    if !status.success() {
-        return Err(fail(
-            SupervisionErrorKind::WorkerExit,
-            format!("member-read worker exited unsuccessfully as {status}"),
-        ));
-    }
-    #[cfg(feature = "__internal-phase-trace")]
-    crate::phase_trace::close_open();
-    let read_authority = MemberReadAuthority::new(
-        authority.operation_id,
-        &authority.planning,
-        &authority.completion,
-    );
-    let actual_crc = actual_crc.finalize();
-    let actual_sha256 = actual_sha256.finalize().into();
-    let validated = if prefix {
-        worker_runtime::validate_member_prefix_read_stream_result(
-            clone_source(&authority.snapshot)?,
-            authority.snapshot.len(),
-            read_authority,
-            request,
-            read_operation_id,
-            actual_bytes,
-            actual_crc,
-            actual_sha256,
-            output.len() as u64,
-        )
-    } else {
-        worker_runtime::validate_member_read_stream_result(
-            clone_source(&authority.snapshot)?,
-            authority.snapshot.len(),
-            read_authority,
-            request,
-            read_operation_id,
-            actual_bytes,
-            actual_crc,
-            actual_sha256,
-            output.len() as u64,
-        )
-    };
-    validated
-        .map_err(|detail| SupervisionError::new(SupervisionErrorKind::IntegrityMismatch, detail))?;
-    Ok(())
+    Ok((
+        actual_bytes,
+        actual_crc.finalize(),
+        actual_sha256.finalize().into(),
+    ))
 }
 
 fn configure_supervisor_control(control: &OwnedFd) -> Result<(), SupervisionError> {

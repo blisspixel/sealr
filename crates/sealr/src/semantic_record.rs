@@ -11,7 +11,9 @@ use sha2::{Digest, Sha256};
 
 #[cfg(test)]
 use crate::covering::audit_covering;
-use crate::covering::{CoveringAuditError, audit_covering_fallible};
+use crate::covering::{
+    CoveringAuditError, audit_covering_fallible, audit_covering_geometry_fallible,
+};
 use crate::findings::{Finding, FindingCode, Severity};
 use crate::ir::{
     ArchiveCovering, ArchiveEvidence, ArchiveIR, ByteRange, ExtraDisposition, ExtraFieldRecord,
@@ -40,8 +42,14 @@ const KIND_COMPLETION: u8 = 2;
 const KIND_RETAINED_CONTENT: u8 = 3;
 const KIND_MEMBER_READ_REQUEST: u8 = 4;
 const KIND_MEMBER_PREFIX_READ_REQUEST: u8 = 5;
+const KIND_MEMBER_READ_CHUNK_BOUND_REQUEST: u8 = 6;
+const KIND_MEMBER_PREFIX_READ_CHUNK_BOUND_REQUEST: u8 = 7;
+const KIND_MEMBER_BATCH_READ_REQUEST: u8 = 8;
 const MAX_RECORD_BYTES: usize = 64 * 1024 * 1024;
 pub(crate) const MAX_ISOLATED_READ_BYTES: u64 = 63 * 1024 * 1024;
+const MAX_BATCH_READ_MEMBERS: usize = 64;
+const MAX_CHUNK_BINDING_CHUNKS: usize = 65_536;
+const MAX_CHUNK_PROOF_SIBLINGS: usize = 65_536;
 const MAX_MEMBERS: usize = 65_535;
 const MAX_FINDINGS: usize = 65_535;
 const MAX_NAME_BYTES: usize = 65_535;
@@ -2478,39 +2486,107 @@ fn decode_planning_binding(input: &[u8]) -> Result<InvocationBinding, RecordErro
     decode_binding(&mut cursor)
 }
 
+fn decode_planning_for_member_read_len(
+    input: &[u8],
+    operation_id: [u8; 16],
+    requested_effect: Option<RequestedEffect>,
+    source_len: u64,
+) -> Result<ValidatedPlanningRecord, RecordError> {
+    decode_planning_inner(
+        input,
+        PlanningSourceCheck::MemberReadLen {
+            operation_id,
+            requested_effect,
+            source_len,
+        },
+    )
+}
+
 fn decode_planning_for(
     input: &[u8],
     expectation: PlanningExpectation<'_>,
     snapshot: &SourceSnapshot<'_>,
 ) -> Result<ValidatedPlanningRecord, RecordError> {
-    if let PlanningExpectation::Exact(expected) = expectation {
+    decode_planning_inner(
+        input,
+        PlanningSourceCheck::FullSnapshot {
+            expectation,
+            snapshot,
+        },
+    )
+}
+
+enum PlanningSourceCheck<'s, 'a> {
+    FullSnapshot {
+        expectation: PlanningExpectation<'s>,
+        snapshot: &'s SourceSnapshot<'a>,
+    },
+    MemberReadLen {
+        operation_id: [u8; 16],
+        requested_effect: Option<RequestedEffect>,
+        source_len: u64,
+    },
+}
+
+fn decode_planning_inner(
+    input: &[u8],
+    check: PlanningSourceCheck<'_, '_>,
+) -> Result<ValidatedPlanningRecord, RecordError> {
+    if let PlanningSourceCheck::FullSnapshot {
+        expectation: PlanningExpectation::Exact(expected),
+        ..
+    } = &check
+    {
         validate_binding(expected)?;
     }
     let mut cursor = Cursor::frame(input, KIND_PLANNING)?;
     let binding = decode_binding(&mut cursor)?;
-    match expectation {
-        PlanningExpectation::Exact(expected) if &binding != expected => {
-            return Err(RecordError::new(
-                RecordErrorKind::BindingMismatch,
-                HEADER_BYTES,
-                "planning record does not match the expected invocation",
-            ));
+    match &check {
+        PlanningSourceCheck::FullSnapshot {
+            expectation,
+            snapshot,
+        } => {
+            match expectation {
+                PlanningExpectation::Exact(expected) if &binding != *expected => {
+                    return Err(RecordError::new(
+                        RecordErrorKind::BindingMismatch,
+                        HEADER_BYTES,
+                        "planning record does not match the expected invocation",
+                    ));
+                }
+                PlanningExpectation::Worker {
+                    operation_id,
+                    requested_effect,
+                } if binding.operation_id != *operation_id
+                    || binding.requested_effect != *requested_effect =>
+                {
+                    return Err(RecordError::new(
+                        RecordErrorKind::BindingMismatch,
+                        HEADER_BYTES,
+                        "planning record does not match the worker operation",
+                    ));
+                }
+                PlanningExpectation::Exact(_) | PlanningExpectation::Worker { .. } => {}
+            }
+            validate_snapshot_binding(snapshot, &binding)?;
         }
-        PlanningExpectation::Worker {
+        PlanningSourceCheck::MemberReadLen {
             operation_id,
             requested_effect,
-        } if binding.operation_id != operation_id
-            || binding.requested_effect != requested_effect =>
-        {
-            return Err(RecordError::new(
-                RecordErrorKind::BindingMismatch,
-                HEADER_BYTES,
-                "planning record does not match the worker operation",
-            ));
+            source_len,
+        } => {
+            if binding.operation_id != *operation_id
+                || requested_effect.is_some_and(|effect| binding.requested_effect != effect)
+                || binding.source_len != *source_len
+            {
+                return Err(RecordError::new(
+                    RecordErrorKind::BindingMismatch,
+                    HEADER_BYTES,
+                    "member-read planning record does not match the bound operation",
+                ));
+            }
         }
-        PlanningExpectation::Exact(_) | PlanningExpectation::Worker { .. } => {}
     }
-    validate_snapshot_binding(snapshot, &binding)?;
     let findings = decode_findings(&mut cursor)?;
     let disposition = match cursor.u8()? {
         0 => PlanningDisposition::ReadyForVerification,
@@ -2575,7 +2651,36 @@ fn decode_planning_for(
         findings,
     };
     validate_planning(&record)?;
-    validate_planning_against_snapshot(&record, snapshot)?;
+    match &check {
+        PlanningSourceCheck::FullSnapshot { snapshot, .. } => {
+            validate_planning_against_snapshot(&record, snapshot)?;
+        }
+        PlanningSourceCheck::MemberReadLen { source_len, .. } => {
+            match (&record.disposition, &record.ir) {
+                (PlanningDisposition::ReadyForVerification, Some(ir)) => {
+                    audit_covering_geometry_fallible(*source_len, ir).map_err(|error| match error {
+                    CoveringAuditError::AllocationFailed => RecordError::new(
+                        RecordErrorKind::AllocationFailed,
+                        0,
+                        "bounded covering-geometry allocation failed",
+                    ),
+                    CoveringAuditError::Inconsistent { .. } => RecordError::new(
+                        RecordErrorKind::InvalidSemanticState,
+                        0,
+                        "member-read planning IR geometry is inconsistent with source length",
+                    ),
+                })?;
+                }
+                _ => {
+                    return Err(RecordError::new(
+                        RecordErrorKind::PhaseMismatch,
+                        0,
+                        "member reads require a verified ready plan",
+                    ));
+                }
+            }
+        }
+    }
     let canonical = encode_planning_validated(&record)?;
     if canonical != input {
         return Err(RecordError::new(
@@ -4351,6 +4456,9 @@ mod fuzzing {
         terminal_bytes: Vec<u8>,
         completion_bytes: Vec<u8>,
         stopped_bytes: Vec<u8>,
+        chunk_read_bytes: Vec<u8>,
+        chunk_prefix_read_bytes: Vec<u8>,
+        batch_read_bytes: Vec<u8>,
     }
 
     pub(super) fn exercise(input: &[u8]) {
@@ -4368,6 +4476,7 @@ mod fuzzing {
 
         exercise_planning(input, context);
         exercise_completion(input, context);
+        exercise_member_read_requests(input, context);
         if decode_completion(input, &context.planning).is_ok() {
             assert!(decode_completion(input, &alternate.planning).is_err());
         }
@@ -4375,6 +4484,9 @@ mod fuzzing {
         exercise_planning(&context.terminal_bytes, context);
         exercise_completion(&context.completion_bytes, context);
         exercise_completion(&context.stopped_bytes, context);
+        exercise_member_read_requests(&context.chunk_read_bytes, context);
+        exercise_member_read_requests(&context.chunk_prefix_read_bytes, context);
+        exercise_member_read_requests(&context.batch_read_bytes, context);
 
         let mut planning = context.planning_bytes.clone();
         mutate(&mut planning, mutations);
@@ -4391,6 +4503,90 @@ mod fuzzing {
         let mut stopped = context.stopped_bytes.clone();
         mutate(&mut stopped, mutations);
         exercise_completion(&stopped, context);
+
+        let mut chunk_read = context.chunk_read_bytes.clone();
+        mutate(&mut chunk_read, mutations);
+        exercise_member_read_requests(&chunk_read, context);
+
+        let mut chunk_prefix = context.chunk_prefix_read_bytes.clone();
+        mutate(&mut chunk_prefix, mutations);
+        exercise_member_read_requests(&chunk_prefix, context);
+
+        let mut batch_read = context.batch_read_bytes.clone();
+        mutate(&mut batch_read, mutations);
+        exercise_member_read_requests(&batch_read, context);
+    }
+
+    fn exercise_member_read_requests(input: &[u8], context: &FuzzContext) {
+        let full_id = [0x91; 16];
+        let first = member_read::decode_chunk_bound(
+            &context.planning,
+            &context.completion_bytes,
+            input,
+            full_id,
+            member_read::MemberReadKind::Full,
+        );
+        let second = member_read::decode_chunk_bound(
+            &context.planning,
+            &context.completion_bytes,
+            input,
+            full_id,
+            member_read::MemberReadKind::Full,
+        );
+        match (first, second) {
+            (Ok(a), Ok(b)) => assert_eq!(a.base.path, b.base.path),
+            (Err(a), Err(b)) => {
+                assert_eq!(a.kind, b.kind);
+                assert_eq!(a.offset, b.offset);
+            }
+            _ => panic!("chunk-bound full member-read decode is nondeterministic"),
+        }
+
+        let prefix_id = [0x92; 16];
+        let first = member_read::decode_chunk_bound(
+            &context.planning,
+            &context.completion_bytes,
+            input,
+            prefix_id,
+            member_read::MemberReadKind::Prefix,
+        );
+        let second = member_read::decode_chunk_bound(
+            &context.planning,
+            &context.completion_bytes,
+            input,
+            prefix_id,
+            member_read::MemberReadKind::Prefix,
+        );
+        match (first, second) {
+            (Ok(a), Ok(b)) => assert_eq!(a.base.path, b.base.path),
+            (Err(a), Err(b)) => {
+                assert_eq!(a.kind, b.kind);
+                assert_eq!(a.offset, b.offset);
+            }
+            _ => panic!("chunk-bound prefix member-read decode is nondeterministic"),
+        }
+
+        let batch_id = [0x93; 16];
+        let first = member_read::decode_batch(
+            &context.planning,
+            &context.completion_bytes,
+            input,
+            batch_id,
+        );
+        let second = member_read::decode_batch(
+            &context.planning,
+            &context.completion_bytes,
+            input,
+            batch_id,
+        );
+        match (first, second) {
+            (Ok(a), Ok(b)) => assert_eq!(a.items.len(), b.items.len()),
+            (Err(a), Err(b)) => {
+                assert_eq!(a.kind, b.kind);
+                assert_eq!(a.offset, b.offset);
+            }
+            _ => panic!("batch member-read decode is nondeterministic"),
+        }
     }
 
     fn exercise_planning(input: &[u8], context: &FuzzContext) {
@@ -4622,6 +4818,39 @@ mod fuzzing {
         };
         let stopped_bytes =
             encode_completion(&stopped, &planning).expect("reference stopped completion encodes");
+        let chunk_tree = planning_snapshot
+            .chunk_tree()
+            .expect("fuzz snapshot has a chunk tree");
+        let chunk_read_bytes = member_read::encode_chunk_bound(
+            &planning,
+            &completion_bytes,
+            chunk_tree,
+            [0x91; 16],
+            "nested/b.txt",
+            64,
+            member_read::MemberReadKind::Full,
+        )
+        .expect("reference chunk-bound full read encodes");
+        let chunk_prefix_read_bytes = member_read::encode_chunk_bound(
+            &planning,
+            &completion_bytes,
+            chunk_tree,
+            [0x92; 16],
+            "nested/b.txt",
+            4,
+            member_read::MemberReadKind::Prefix,
+        )
+        .expect("reference chunk-bound prefix read encodes");
+        let batch_read_bytes = member_read::encode_batch(
+            &planning,
+            &completion_bytes,
+            chunk_tree,
+            [0x93; 16],
+            &["nested/b.txt", "a.txt"],
+            64,
+            64,
+        )
+        .expect("reference batch read encodes");
         FuzzContext {
             source,
             binding,
@@ -4631,6 +4860,9 @@ mod fuzzing {
             terminal_bytes,
             completion_bytes,
             stopped_bytes,
+            chunk_read_bytes,
+            chunk_prefix_read_bytes,
+            batch_read_bytes,
         }
     }
 

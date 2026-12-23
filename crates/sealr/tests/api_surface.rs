@@ -26,20 +26,21 @@ use sealr::{
     ARCHIVE_RATIO_MEMBER_CEILING, AdmissionStatus, ApplyOptions, ArchiveFormat, ArchiveIR,
     ArchiveSelection, ByteRange, CanonicalEvidence, CompiledControls, DigestHex, Durability,
     EffectStatus, EnvMeta, Finding, FindingCode, InterpretationStatus, IrMember, JailedName,
-    LinuxWorker, MAX_RETENTION_PATH_BYTES, MAX_RETENTION_PATHS, MAX_RETENTION_TOTAL_PATH_BYTES,
-    MaterializationMeta, MemberKind, MemberReadError, MemberReadErrorKind, MemberView,
-    NormalizationAction, Outcome, POLICY_FORMAT_SEVENZ_COPY, POLICY_FORMAT_TAR_BZIP2_USTAR,
-    POLICY_FORMAT_TAR_GNU_LONGNAME, POLICY_FORMAT_TAR_GZIP_GNU_LONGNAME,
-    POLICY_FORMAT_TAR_GZIP_PAX, POLICY_FORMAT_TAR_GZIP_USTAR, POLICY_FORMAT_TAR_PAX,
-    POLICY_FORMAT_TAR_USTAR, POLICY_FORMAT_TAR_XZ_USTAR, POLICY_FORMAT_TAR_ZSTD_USTAR,
-    POLICY_FORMAT_ZIP, POLICY_FORMAT_ZIP64, PaxExtensionEvidence, PaxExtensionKind, PaxKeyword,
-    PaxRecordEvidence, PaxValueSource, Policy, PolicyDocument, PolicyDocumentV12,
-    PolicyDocumentV13, PolicyMeta, RatioScope, Receipt, Request, ResourceBudget, RetentionPlan,
-    RetentionPlanError, RetentionPlanErrorKind, RetentionStatus, SEVENZ_COPY_PORTABLE_V1,
-    STAGE_RETENTION_SCHEMA, STAGE_WITNESS_SCHEMA, SevenZInterpretationProfile, Severity,
-    SnapshotKind, Source, SourceDigest, SourceMeta, StageRetention, StageWitnessRecord,
-    StoppingPhase, SupervisionError, SupervisionErrorKind, TAR_BZIP2_USTAR_PORTABLE_V1,
-    TAR_GNU_LONGNAME_PORTABLE_V1, TAR_GNU_LONGNAME_PORTABLE_V2, TAR_GZIP_GNU_LONGNAME_PORTABLE_V1,
+    LinuxWorker, MAX_BATCH_READ_MEMBERS, MAX_BATCH_READ_TOTAL_BYTES, MAX_RETENTION_PATH_BYTES,
+    MAX_RETENTION_PATHS, MAX_RETENTION_TOTAL_PATH_BYTES, MaterializationMeta, MemberKind,
+    MemberReadError, MemberReadErrorKind, MemberView, NormalizationAction, Outcome,
+    POLICY_FORMAT_SEVENZ_COPY, POLICY_FORMAT_TAR_BZIP2_USTAR, POLICY_FORMAT_TAR_GNU_LONGNAME,
+    POLICY_FORMAT_TAR_GZIP_GNU_LONGNAME, POLICY_FORMAT_TAR_GZIP_PAX, POLICY_FORMAT_TAR_GZIP_USTAR,
+    POLICY_FORMAT_TAR_PAX, POLICY_FORMAT_TAR_USTAR, POLICY_FORMAT_TAR_XZ_USTAR,
+    POLICY_FORMAT_TAR_ZSTD_USTAR, POLICY_FORMAT_ZIP, POLICY_FORMAT_ZIP64, PaxExtensionEvidence,
+    PaxExtensionKind, PaxKeyword, PaxRecordEvidence, PaxValueSource, Policy, PolicyDocument,
+    PolicyDocumentV12, PolicyDocumentV13, PolicyMeta, RatioScope, Receipt, Request, ResourceBudget,
+    RetentionPlan, RetentionPlanError, RetentionPlanErrorKind, RetentionStatus,
+    SEVENZ_COPY_PORTABLE_V1, SOURCE_CHUNK_BYTES, SOURCE_CHUNK_TREE_SCHEMA, STAGE_RETENTION_SCHEMA,
+    STAGE_WITNESS_SCHEMA, SevenZInterpretationProfile, Severity, SnapshotKind, Source,
+    SourceDigest, SourceMeta, StageRetention, StageWitnessRecord, StoppingPhase, SupervisionError,
+    SupervisionErrorKind, TAR_BZIP2_USTAR_PORTABLE_V1, TAR_GNU_LONGNAME_PORTABLE_V1,
+    TAR_GNU_LONGNAME_PORTABLE_V2, TAR_GZIP_GNU_LONGNAME_PORTABLE_V1,
     TAR_GZIP_GNU_LONGNAME_PORTABLE_V2, TAR_GZIP_PAX_PORTABLE_V1, TAR_GZIP_PAX_PORTABLE_V2,
     TAR_GZIP_USTAR_PORTABLE_V1, TAR_GZIP_USTAR_PORTABLE_V2, TAR_PAX_PORTABLE_V1,
     TAR_PAX_PORTABLE_V2, TAR_USTAR_PORTABLE_V1, TAR_USTAR_PORTABLE_V2, TAR_XZ_USTAR_PORTABLE_V1,
@@ -148,7 +149,16 @@ fn the_core_operation_signatures_are_pinned() {
         tar_gzip_ustar_portable_v2_canonical_bytes(),
         tar_gzip_pax_portable_v2_canonical_bytes(),
         tar_gzip_gnu_longname_portable_v2_canonical_bytes(),
+        SOURCE_CHUNK_BYTES,
+        SOURCE_CHUNK_TREE_SCHEMA,
+        MAX_BATCH_READ_MEMBERS,
+        MAX_BATCH_READ_TOTAL_BYTES,
+        MemberReadErrorKind::DuplicatePath,
     );
+    type ReadMembersBatchFn =
+        fn(&VerifiedArchive, &[&str], u64, u64) -> Result<Vec<Vec<u8>>, MemberReadError>;
+    let _: fn(&VerifiedArchive) -> Option<&str> = VerifiedArchive::source_chunk_root;
+    let _: ReadMembersBatchFn = VerifiedArchive::read_members_batch;
 }
 
 #[test]

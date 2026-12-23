@@ -10,6 +10,11 @@ use cap_std::fs::OpenOptions as CapOpenOptions;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+#[cfg(any(target_os = "linux", feature = "__internal-worker-lab", test))]
+use crate::chunk_merkle::verify_file_chunks;
+use crate::chunk_merkle::{
+    ChunkMerkleBuilder, SOURCE_CHUNK_BYTES, SourceChunkTree, chunk_count_for_len,
+};
 use crate::findings::{Finding, FindingCode};
 use crate::ir::ByteRange;
 use crate::materialize::{PrivateDirectory, ensure_file_handle_is_not_reparse};
@@ -103,6 +108,8 @@ pub struct SourceSnapshot<'a> {
     backing: SnapshotBacking<'a>,
     len: u64,
     digest: SourceDigest,
+    chunk_tree: Option<SourceChunkTree>,
+    allowed_chunks: Option<Vec<u32>>,
 }
 
 /// Stable identifier for one immutable byte domain in an operation.
@@ -327,7 +334,7 @@ impl<'a> SnapshotSet<'a> {
 
     fn range_sha256(&self, source: DomainRange) -> Result<String, Finding> {
         let mut reader = self.reader(source)?;
-        let (len, sha256) = copy_bounded(&mut reader, &mut io::sink(), source.range.len)?;
+        let (len, sha256, _) = copy_bounded(&mut reader, &mut io::sink(), source.range.len)?;
         if len != source.range.len {
             return Err(Finding::error(
                 FindingCode::SourceIo,
@@ -691,23 +698,27 @@ impl<'a> SourceSnapshot<'a> {
     #[cfg(test)]
     pub fn owned(path: Option<String>, bytes: Vec<u8>) -> Self {
         let len = bytes.len() as u64;
-        let digest = SourceDigest::available(hex_sha256(&bytes));
+        let (digest, chunk_tree) = digest_and_chunks_from_slice(&bytes);
         Self {
             path,
             backing: SnapshotBacking::Memory(Cow::Owned(bytes)),
             len,
             digest,
+            chunk_tree: Some(chunk_tree),
+            allowed_chunks: None,
         }
     }
 
     pub fn borrowed(path: Option<String>, bytes: &'a [u8]) -> Self {
         let len = bytes.len() as u64;
-        let digest = SourceDigest::available(hex_sha256(bytes));
+        let (digest, chunk_tree) = digest_and_chunks_from_slice(bytes);
         Self {
             path,
             backing: SnapshotBacking::Memory(Cow::Borrowed(bytes)),
             len,
             digest,
+            chunk_tree: Some(chunk_tree),
+            allowed_chunks: None,
         }
     }
 
@@ -745,7 +756,8 @@ impl<'a> SourceSnapshot<'a> {
                 format!("seek worker source before hashing: {error}"),
             )
         })?;
-        let (len, sha256) = copy_bounded(&mut file, &mut io::sink(), max_archive_bytes)?;
+        let (len, sha256, chunk_tree) =
+            copy_bounded(&mut file, &mut io::sink(), max_archive_bytes)?;
         if len != expected_len {
             return Err(Finding::error(
                 FindingCode::SourceIo,
@@ -766,6 +778,67 @@ impl<'a> SourceSnapshot<'a> {
             }),
             len,
             digest: SourceDigest::available(sha256),
+            chunk_tree: Some(chunk_tree),
+            allowed_chunks: None,
+        })
+    }
+
+    /// Construct a chunk-restricted snapshot from an OS file handle after
+    /// verifying only the authenticated 64 KiB chunks. Reads outside those
+    /// verified chunks fail closed.
+    #[cfg(any(target_os = "linux", feature = "__internal-worker-lab", test))]
+    pub(crate) fn from_worker_file_chunks(
+        file: File,
+        path: Option<String>,
+        expected_len: u64,
+        max_archive_bytes: u64,
+        expected_chunks: &[(u32, [u8; 32])],
+    ) -> Result<SourceSnapshot<'static>, Finding> {
+        if expected_len > max_archive_bytes {
+            return Err(Finding::error(
+                FindingCode::QuotaArchive,
+                format!("archive is {expected_len} bytes; cap is {max_archive_bytes}"),
+            ));
+        }
+        let metadata = file.metadata().map_err(|error| {
+            Finding::error(
+                FindingCode::SourceIo,
+                format!("read worker source metadata: {error}"),
+            )
+        })?;
+        if !metadata.is_file() {
+            return Err(Finding::error(
+                FindingCode::SourceIo,
+                "worker source descriptor is not a regular file",
+            ));
+        }
+        if metadata.len() != expected_len {
+            return Err(Finding::error(
+                FindingCode::SourceIo,
+                format!(
+                    "worker source length is {}; expected {expected_len}",
+                    metadata.len()
+                ),
+            ));
+        }
+        if expected_len > 0 && expected_chunks.is_empty() {
+            return Err(Finding::error(
+                FindingCode::SourceIo,
+                "chunk-bound snapshot requires at least one verified chunk for non-empty source",
+            ));
+        }
+        verify_file_chunks(&file, expected_len, expected_chunks)?;
+        let allowed_chunks = expected_chunks.iter().map(|&(index, _)| index).collect();
+        Ok(SourceSnapshot {
+            path,
+            backing: SnapshotBacking::PrivateFile(PrivateFileSnapshot {
+                file: Some(file),
+                directory: None,
+            }),
+            len: expected_len,
+            digest: SourceDigest::unavailable(),
+            chunk_tree: None,
+            allowed_chunks: Some(allowed_chunks),
         })
     }
 
@@ -848,9 +921,12 @@ impl<'a> SourceSnapshot<'a> {
                 format!("rewind opened source for verification: {error}"),
             )
         })?;
-        let (reread_len, reread_sha256) =
+        let (reread_len, reread_sha256, reread_chunks) =
             copy_bounded(&mut source, &mut io::sink(), max_archive_bytes)?;
-        if reread_len != snapshot.len || snapshot.digest.sha256() != Some(reread_sha256.as_str()) {
+        if reread_len != snapshot.len
+            || snapshot.digest.sha256() != Some(reread_sha256.as_str())
+            || snapshot.chunk_tree.as_ref().map(SourceChunkTree::root) != Some(reread_chunks.root())
+        {
             return Err(Finding::error(
                 FindingCode::SourceIo,
                 "opened source changed while the private snapshot was being copied",
@@ -920,7 +996,7 @@ impl<'a> SourceSnapshot<'a> {
             )
         })?;
 
-        let (len, sha256) = copy_bounded(&mut source, &mut writer, max_archive_bytes)?;
+        let (len, sha256, chunk_tree) = copy_bounded(&mut source, &mut writer, max_archive_bytes)?;
         if let Some(expected_len) = expected_len
             && len != expected_len
         {
@@ -998,6 +1074,8 @@ impl<'a> SourceSnapshot<'a> {
             }),
             len,
             digest: SourceDigest::available(sha256),
+            chunk_tree: Some(chunk_tree),
+            allowed_chunks: None,
         })
     }
 
@@ -1039,6 +1117,20 @@ impl<'a> SourceSnapshot<'a> {
 
     pub fn digest(&self) -> &SourceDigest {
         &self.digest
+    }
+
+    #[cfg(any(
+        target_os = "linux",
+        feature = "__internal-worker-lab",
+        feature = "__internal-fuzzing",
+        test
+    ))]
+    pub(crate) fn chunk_tree(&self) -> Option<&SourceChunkTree> {
+        self.chunk_tree.as_ref()
+    }
+
+    pub(crate) fn chunk_root_hex(&self) -> Option<&str> {
+        self.chunk_tree.as_ref().map(SourceChunkTree::root_hex)
     }
 
     /// Duplicate the exact read-only private-file authority for a worker.
@@ -1090,6 +1182,8 @@ impl<'a> SourceSnapshot<'a> {
             backing,
             len: self.len,
             digest: self.digest,
+            chunk_tree: self.chunk_tree,
+            allowed_chunks: self.allowed_chunks,
         }
     }
 
@@ -1228,6 +1322,31 @@ impl<'a> SourceSnapshot<'a> {
                 "range extends past snapshot",
             ));
         }
+        if len > 0
+            && let Some(allowed) = &self.allowed_chunks
+        {
+            let chunk_size = SOURCE_CHUNK_BYTES as u64;
+            let first = u32::try_from(offset / chunk_size).map_err(|_| {
+                Finding::error(
+                    FindingCode::SourceIo,
+                    "chunk-bound snapshot offset exceeds u32 chunk index",
+                )
+            })?;
+            let last = u32::try_from((end - 1) / chunk_size).map_err(|_| {
+                Finding::error(
+                    FindingCode::SourceIo,
+                    "chunk-bound snapshot end exceeds u32 chunk index",
+                )
+            })?;
+            for chunk in first..=last {
+                if allowed.binary_search(&chunk).is_err() {
+                    return Err(Finding::error(
+                        FindingCode::SourceIo,
+                        "snapshot read falls outside verified source chunks",
+                    ));
+                }
+            }
+        }
         Ok(())
     }
 }
@@ -1297,9 +1416,10 @@ fn copy_bounded(
     source: &mut impl Read,
     destination: &mut impl Write,
     max_archive_bytes: u64,
-) -> Result<(u64, String), Finding> {
+) -> Result<(u64, String, SourceChunkTree), Finding> {
     let mut len = 0_u64;
     let mut digest = Sha256::new();
+    let mut chunk_builder = ChunkMerkleBuilder::new();
     let mut buffer = [0_u8; COPY_BUFFER_BYTES];
     loop {
         let remaining_plus_one = max_archive_bytes.saturating_sub(len).saturating_add(1);
@@ -1335,6 +1455,7 @@ fn copy_bounded(
             )
         })?;
         digest.update(&buffer[..read]);
+        chunk_builder.update(&buffer[..read])?;
         len = next;
     }
     let sha256 = digest
@@ -1342,7 +1463,18 @@ fn copy_bounded(
         .iter()
         .map(|byte| format!("{byte:02x}"))
         .collect();
-    Ok((len, sha256))
+    Ok((len, sha256, chunk_builder.finish()))
+}
+
+fn digest_and_chunks_from_slice(bytes: &[u8]) -> (SourceDigest, SourceChunkTree) {
+    if chunk_count_for_len(bytes.len() as u64).is_err() {
+        unreachable!("in-memory slice exceeds u32 chunk-index space");
+    }
+    let mut builder = ChunkMerkleBuilder::new();
+    builder
+        .update(bytes)
+        .expect("in-memory slice fits chunk-index bounds");
+    (SourceDigest::available(hex_sha256(bytes)), builder.finish())
 }
 
 #[cfg(unix)]
@@ -1368,7 +1500,11 @@ fn read_file_at(file: &File, output: &mut [u8], offset: u64) -> io::Result<usize
     shared.read(output)
 }
 
-fn read_file_exact_at(file: &File, mut offset: u64, mut output: &mut [u8]) -> Result<(), Finding> {
+pub(crate) fn read_file_exact_at(
+    file: &File,
+    mut offset: u64,
+    mut output: &mut [u8],
+) -> Result<(), Finding> {
     while !output.is_empty() {
         let read = match read_file_at(file, output, offset) {
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
@@ -1965,13 +2101,14 @@ mod tests {
             bytes: Vec::new(),
         };
 
-        let (len, digest) =
+        let (len, digest, chunk_tree) =
             copy_bounded(&mut Cursor::new(data), &mut writer, data.len() as u64).unwrap();
 
         assert!(writer.interrupted);
         assert_eq!(writer.bytes, data);
         assert_eq!(len, data.len() as u64);
         assert_eq!(digest, hex_sha256(data));
+        assert_eq!(chunk_tree.chunk_count(), 1);
     }
 
     #[test]
@@ -2121,5 +2258,79 @@ mod tests {
                 .unwrap_err();
 
         assert_eq!(error, finding);
+    }
+
+    #[test]
+    fn chunk_bound_snapshot_verifies_only_allowed_chunks_and_blocks_outside_reads() {
+        let mut data = vec![0x11_u8; SOURCE_CHUNK_BYTES * 3 + 50];
+        data[SOURCE_CHUNK_BYTES + 17] = 0x99;
+        let full = SourceSnapshot::owned(None, data.clone());
+        let tree = full.chunk_tree().unwrap().clone();
+
+        let mut random = [0_u8; 12];
+        getrandom::fill(&mut random).unwrap();
+        let suffix: String = random.iter().map(|byte| format!("{byte:02x}")).collect();
+        let directory = std::env::temp_dir().join(format!("sealr-chunk-snap-{suffix}"));
+        std::fs::create_dir(&directory).unwrap();
+        let file_path = directory.join("archive.bin");
+        std::fs::write(&file_path, &data).unwrap();
+
+        let expected = vec![(1_u32, tree.leaf(1).unwrap())];
+        let opened = OpenOptions::new().read(true).open(&file_path).unwrap();
+        let bounded = SourceSnapshot::from_worker_file_chunks(
+            opened,
+            None,
+            data.len() as u64,
+            data.len() as u64,
+            &expected,
+        )
+        .unwrap();
+        assert_eq!(bounded.digest().sha256(), None);
+        assert!(bounded.chunk_root_hex().is_none());
+
+        let mut buf = [0_u8; 16];
+        bounded
+            .read_exact_at((SOURCE_CHUNK_BYTES as u64) + 10, &mut buf)
+            .unwrap();
+        assert_eq!(buf[7], 0x99);
+
+        let outside = bounded.read_exact_at(0, &mut buf).unwrap_err();
+        assert_eq!(outside.code, FindingCode::SourceIo);
+        let straddling = bounded
+            .read_exact_at((SOURCE_CHUNK_BYTES as u64) - 4, &mut buf)
+            .unwrap_err();
+        assert_eq!(straddling.code, FindingCode::SourceIo);
+
+        // Mutating an untouched chunk (chunk 0) does not break loading chunk 1.
+        let mut modified = data.clone();
+        modified[5] ^= 0xff;
+        std::fs::write(&file_path, &modified).unwrap();
+        let opened_untouched_mut = OpenOptions::new().read(true).open(&file_path).unwrap();
+        assert!(
+            SourceSnapshot::from_worker_file_chunks(
+                opened_untouched_mut,
+                None,
+                data.len() as u64,
+                data.len() as u64,
+                &expected,
+            )
+            .is_ok()
+        );
+
+        // Mutating a touched chunk (chunk 1) fails closed immediately.
+        modified[SOURCE_CHUNK_BYTES + 17] ^= 0x01;
+        std::fs::write(&file_path, &modified).unwrap();
+        let opened_touched_mut = OpenOptions::new().read(true).open(&file_path).unwrap();
+        let err = SourceSnapshot::from_worker_file_chunks(
+            opened_touched_mut,
+            None,
+            data.len() as u64,
+            data.len() as u64,
+            &expected,
+        )
+        .unwrap_err();
+        assert_eq!(err.code, FindingCode::SourceIo);
+        drop(bounded);
+        std::fs::remove_dir_all(directory).unwrap();
     }
 }

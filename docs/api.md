@@ -308,15 +308,18 @@ The capability is opaque and cheap to clone. Clones share one immutable snapshot
 
 - `archive_ir()`, `members()`, and `member(path)` inspect Sealr-produced evidence;
 - `source_digest()` binds the capability to the exact ingested bytes;
+- `source_chunk_root()` exposes the 64-character lowercase hex SHA-256 root of the domain-separated 64 KiB source-chunk Merkle tree (`sealr.source-chunk-merkle.v1`) computed during snapshot ingestion;
 - `retention_status(path)` reports the result of an exact-path retention request;
 - `retained_member(path)` borrows bytes captured during the original verification pass without reopening, parsing, inflating, allocating, or hashing;
 - `retained_bytes()` reports the logical aggregate successfully retained content;
 - `read_member(canonical_path, max_bytes)` reads only regular files and checks the caller's limit before reserving memory;
 - `read_member_prefix(canonical_path, max_prefix_bytes)` returns at most the requested leading bytes only after the complete member size, CRC32, and SHA-256 have been verified;
-- the supervised backend caps returned full or prefix bytes at 63 MiB, so a large verified member can still be classified through a small prefix while a request that would retain more reports `LimitExceeded` before worker spawn;
+- `read_members_batch(canonical_paths, max_member_bytes, max_total_bytes)` reads up to `MAX_BATCH_READ_MEMBERS` (64) distinct verified regular files in caller-requested order, checking duplicates (`DuplicatePath`), non-files, per-member caps, total caps, and the 63 MiB (`MAX_BATCH_READ_TOTAL_BYTES`) unretained supervised cap before spawning a worker, serving all unretained members together through one restricted worker on Linux, and releasing all outputs atomically only after every member verifies;
+- the supervised backend caps returned full or prefix bytes (and unretained batch output totals) at 63 MiB, so a large verified member can still be classified through a small prefix while a request that would retain more reports `LimitExceeded` before worker spawn;
+- on the supervised Linux backend, unretained `read_member`, `read_member_prefix`, and `read_members_batch` bind to the touched 64 KiB chunks authenticated by `source_chunk_root()` rather than re-hashing the complete archive on every read;
 - a non-retained read streams only the IR's recorded compressed payload range and rechecks actual size, CRC32, and SHA-256 before returning bytes;
 - a retained read through `read_member` still checks the caller limit, validates the retained length, and returns an owned copy;
-- absent paths, directories, caller-limit failures, platform or allocation limits, later snapshot I/O failure, and internal integrity disagreement have distinct `MemberReadErrorKind` values.
+- absent paths, directories, duplicate paths in a batch, caller-limit failures, platform or allocation limits, later snapshot I/O failure, and internal integrity disagreement have distinct `MemberReadErrorKind` values.
 
 ```rust
 let outcome = sealr::apply(request);

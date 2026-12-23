@@ -143,11 +143,41 @@ fn main() {
     )
     .expect("packaged crate must verify the portable wheel through the supervisor");
     outcome_migration::inspection_archive(&wheel_outcome).expect("verified wheel inspection");
+    let wheel_archive = wheel_outcome
+        .verified_archive()
+        .expect("verified wheel authority");
+    assert_eq!(wheel_archive.source_chunk_root().map(str::len), Some(64));
+    let batch_read = wheel_archive
+        .read_members_batch(
+            &[
+                "demo-1.0.data/scripts/demo-script",
+                "demo/caf\u{e9}.py",
+            ],
+            16_384,
+            32_768,
+        )
+        .expect("supervised batch read must verify and return requested members in order");
+    assert_eq!(batch_read.len(), 2);
+    assert_eq!(
+        batch_read[0],
+        wheel_archive
+            .read_member("demo-1.0.data/scripts/demo-script", 16_384)
+            .unwrap()
+    );
+    assert_eq!(
+        batch_read[1],
+        wheel_archive.read_member("demo/caf\u{e9}.py", 16_384).unwrap()
+    );
+    assert_eq!(
+        wheel_archive
+            .read_members_batch(&["demo/caf\u{e9}.py", "demo/caf\u{e9}.py"], 16_384, 32_768)
+            .unwrap_err()
+            .kind(),
+        MemberReadErrorKind::DuplicatePath
+    );
     let evaluation = evaluate_wheel(
         "demo-1.0-py3-none-any.whl",
-        wheel_outcome
-            .verified_archive()
-            .expect("verified wheel authority"),
+        wheel_archive,
         WheelLimits::default(),
     );
     let WheelEvaluation::Admitted {

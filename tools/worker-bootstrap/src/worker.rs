@@ -371,40 +371,46 @@ fn run(
             )
         })?;
     let mut source = Some(File::from(source));
-    let validation_source = if member_read {
-        source
-            .as_ref()
-            .expect("member-read source is retained")
-            .try_clone()
-            .map_err(|error| {
-                descriptor(
-                    PHASE_SOURCE,
-                    format!("cloning exact source for plan validation failed: {error}"),
-                )
-            })?
-    } else {
-        source
-            .take()
-            .expect("ordinary execution consumes its source")
-    };
     let operation_kind = if materialize {
         OperationKind::Materialize
     } else {
         OperationKind::Inspect
     };
-    let validated_operation = sealr::__worker_runtime::validate_operation(
-        validation_source,
-        source_frame.values[0],
-        original_operation_id,
-        plan.bytes(),
-        operation_kind,
-    )
-    .map_err(|error| {
-        protocol(
-            PHASE_PLAN,
-            format!("validating semantic plan failed: {error}"),
+    let validated_operation = if member_read {
+        sealr::__worker_runtime::validate_member_read_plan(
+            source.as_ref().expect("member-read source is retained"),
+            source_frame.values[0],
+            original_operation_id,
+            plan.bytes(),
+            operation_kind,
         )
-    })?;
+        .map_err(|error| {
+            protocol(
+                PHASE_PLAN,
+                format!("validating semantic plan failed: {error}"),
+            )
+        })?;
+        None
+    } else {
+        let validation_source = source
+            .take()
+            .expect("ordinary execution consumes its source");
+        Some(
+            sealr::__worker_runtime::validate_operation(
+                validation_source,
+                source_frame.values[0],
+                original_operation_id,
+                plan.bytes(),
+                operation_kind,
+            )
+            .map_err(|error| {
+                protocol(
+                    PHASE_PLAN,
+                    format!("validating semantic plan failed: {error}"),
+                )
+            })?,
+        )
+    };
     mode.exit_at(FaultPoint::PlanValidation);
     mode.stall_at(StallPoint::PlanAcceptance);
 
@@ -433,7 +439,6 @@ fn run(
     await_observation_checkpoint(control, mode, FaultPoint::PlanAccepted, operation_id)?;
 
     if member_read {
-        drop(validated_operation);
         return run_member_read(
             control,
             mode,
@@ -445,6 +450,9 @@ fn run(
             member_prefix_read,
         );
     }
+
+    let validated_operation =
+        validated_operation.expect("ordinary execution validated its semantic operation");
 
     mode.stall_at(StallPoint::ProceedReceive);
     let (proceed, descriptors) = receive_packet(control, Some(0))
@@ -600,153 +608,323 @@ fn run_member_read(
             format!("receiving member-read authority failed: {error}"),
         )
     })?;
-    require_kind_and_operation(
-        &read_frame,
-        Kind::MemberRead,
-        read_operation_id,
-        PHASE_MEMBER_READ,
-    )?;
-    let expected_flags = if prefix { FLAG_MEMBER_PREFIX_READ } else { 0 };
-    if read_frame.flags != expected_flags
-        || read_frame.values[0] == 0
-        || read_frame.values[1] == 0
-        || read_frame.values[2..] != [0; 2]
-    {
+    if read_frame.operation_id != read_operation_id {
         return Err(protocol(
             PHASE_MEMBER_READ,
-            "member-read authority fields are invalid",
+            "member-read authority frame operation ID is invalid",
         ));
     }
-    let request_descriptor = descriptors
-        .pop()
-        .expect("member-read request descriptor count was validated");
-    let completion_descriptor = descriptors
-        .pop()
-        .expect("completion descriptor count was validated");
-    let completion = sealed::validate(
-        &completion_descriptor,
-        BlobRole::Completion,
-        read_frame.values[0],
-    )
-    .map_err(|error| {
-        protocol(
-            PHASE_MEMBER_READ,
-            format!("validating member-read completion failed: {error}"),
-        )
-    })?;
-    let request = sealed::validate(
-        &request_descriptor,
-        BlobRole::MemberReadRequest,
-        read_frame.values[1],
-    )
-    .map_err(|error| {
-        protocol(
-            PHASE_MEMBER_READ,
-            format!("validating member-read request failed: {error}"),
-        )
-    })?;
-    let authority = sealr::__worker_runtime::MemberReadAuthority::new(
-        original_operation_id,
-        planning,
-        completion.bytes(),
-    );
-    let read = if prefix {
-        sealr::__worker_runtime::validate_member_prefix_read(
-            source,
-            source_len,
-            authority,
-            request.bytes(),
-            read_operation_id,
-        )
-    } else {
-        sealr::__worker_runtime::validate_member_read(
-            source,
-            source_len,
-            authority,
-            request.bytes(),
-            read_operation_id,
-        )
-    }
-    .map_err(|error| {
-        protocol(
-            PHASE_MEMBER_READ,
-            format!("validating member-read semantics failed: {error}"),
-        )
-    })?;
-    let mut accepted = Frame::new(Kind::MemberReadAccepted, read_operation_id);
-    accepted.flags = expected_flags;
-    accepted.values = [
-        read_frame.values[0],
-        completion_descriptor.as_raw_fd() as u64,
-        read_frame.values[1],
-        request_descriptor.as_raw_fd() as u64,
-    ];
-    send_packet(control, accepted, &[]).map_err(|error| {
-        protocol(
-            PHASE_MEMBER_READ,
-            format!("sending member-read acceptance failed: {error}"),
-        )
-    })?;
+    match read_frame.kind {
+        Kind::MemberRead => {
+            let expected_flags = if prefix { FLAG_MEMBER_PREFIX_READ } else { 0 };
+            if read_frame.flags != expected_flags
+                || read_frame.values[0] == 0
+                || read_frame.values[1] == 0
+                || read_frame.values[2..] != [0; 2]
+            {
+                return Err(protocol(
+                    PHASE_MEMBER_READ,
+                    "member-read authority fields are invalid",
+                ));
+            }
+            let request_descriptor = descriptors
+                .pop()
+                .expect("member-read request descriptor count was validated");
+            let completion_descriptor = descriptors
+                .pop()
+                .expect("completion descriptor count was validated");
+            let completion = sealed::validate(
+                &completion_descriptor,
+                BlobRole::Completion,
+                read_frame.values[0],
+            )
+            .map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("validating member-read completion failed: {error}"),
+                )
+            })?;
+            let request = sealed::validate(
+                &request_descriptor,
+                BlobRole::MemberReadRequest,
+                read_frame.values[1],
+            )
+            .map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("validating member-read request failed: {error}"),
+                )
+            })?;
+            let authority = sealr::__worker_runtime::MemberReadAuthority::new(
+                original_operation_id,
+                planning,
+                completion.bytes(),
+            );
+            let read = if prefix {
+                sealr::__worker_runtime::validate_member_prefix_read(
+                    source,
+                    source_len,
+                    authority,
+                    request.bytes(),
+                    read_operation_id,
+                )
+            } else {
+                sealr::__worker_runtime::validate_member_read(
+                    source,
+                    source_len,
+                    authority,
+                    request.bytes(),
+                    read_operation_id,
+                )
+            }
+            .map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("validating member-read semantics failed: {error}"),
+                )
+            })?;
+            let mut accepted = Frame::new(Kind::MemberReadAccepted, read_operation_id);
+            accepted.flags = expected_flags;
+            accepted.values = [
+                read_frame.values[0],
+                completion_descriptor.as_raw_fd() as u64,
+                read_frame.values[1],
+                request_descriptor.as_raw_fd() as u64,
+            ];
+            send_packet(control, accepted, &[]).map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("sending member-read acceptance failed: {error}"),
+                )
+            })?;
 
-    let (proceed, mut output_descriptors) = receive_packet(control, Some(1)).map_err(|error| {
-        protocol(
-            PHASE_MEMBER_READ,
-            format!("receiving member-read output authority failed: {error}"),
-        )
-    })?;
-    require_kind_and_operation(
-        &proceed,
-        Kind::Proceed,
-        read_operation_id,
-        PHASE_MEMBER_READ,
-    )?;
-    if proceed.flags != 0 || proceed.values[1..] != [0; 3] {
-        return Err(protocol(
-            PHASE_MEMBER_READ,
-            "member-read proceed fields are invalid",
-        ));
-    }
-    let output = output_descriptors
-        .pop()
-        .expect("member-read output descriptor count was validated");
-    validate_output_pipe(&output)?;
-    mode.exit_at(FaultPoint::Proceed);
-    mode.stall_at(StallPoint::ProbeExecution);
-    let mut output = File::from(output);
-    let evidence = if mode == ChildMode::CorruptMemberTail {
-        let mut corrupting = TailCorruptingWriter::new(&mut output, 8);
-        read.execute_into(&mut corrupting)
-    } else {
-        read.execute_into(&mut output)
-    }
-    .map_err(|error| {
-        protocol(
-            PHASE_MEMBER_READ,
-            format!("executing member read failed: {error}"),
-        )
-    })?;
-    drop(output);
-    if evidence.actual_bytes != proceed.values[0] {
-        return Err(protocol(
-            PHASE_MEMBER_READ,
-            "member-read output length differs from supervisor preflight",
-        ));
-    }
-    let mut result = Frame::new(Kind::MemberReadResult, read_operation_id);
-    result.values = [
-        evidence.member_index,
-        evidence.actual_bytes,
-        u64::from(evidence.actual_crc),
-        0,
-    ];
-    send_packet(control, result, &[]).map_err(|error| {
-        protocol(
-            PHASE_MEMBER_READ,
-            format!("sending member-read result failed: {error}"),
-        )
-    })?;
-    await_observation_checkpoint(control, mode, FaultPoint::Result, read_operation_id)?;
+            let (proceed, mut output_descriptors) =
+                receive_packet(control, Some(1)).map_err(|error| {
+                    protocol(
+                        PHASE_MEMBER_READ,
+                        format!("receiving member-read output authority failed: {error}"),
+                    )
+                })?;
+            require_kind_and_operation(
+                &proceed,
+                Kind::Proceed,
+                read_operation_id,
+                PHASE_MEMBER_READ,
+            )?;
+            if proceed.flags != 0 || proceed.values[1..] != [0; 3] {
+                return Err(protocol(
+                    PHASE_MEMBER_READ,
+                    "member-read proceed fields are invalid",
+                ));
+            }
+            let output = output_descriptors
+                .pop()
+                .expect("member-read output descriptor count was validated");
+            validate_output_pipe(&output)?;
+            mode.exit_at(FaultPoint::Proceed);
+            mode.stall_at(StallPoint::ProbeExecution);
+            let mut output = File::from(output);
+            let evidence = if mode == ChildMode::CorruptMemberTail {
+                let mut corrupting = TailCorruptingWriter::new(&mut output, 8);
+                read.execute_into(&mut corrupting)
+            } else {
+                read.execute_into(&mut output)
+            }
+            .map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("executing member read failed: {error}"),
+                )
+            })?;
+            drop(output);
+            if evidence.actual_bytes != proceed.values[0] {
+                return Err(protocol(
+                    PHASE_MEMBER_READ,
+                    "member-read output length differs from supervisor preflight",
+                ));
+            }
+            let mut result = Frame::new(Kind::MemberReadResult, read_operation_id);
+            result.values = [
+                evidence.member_index,
+                evidence.actual_bytes,
+                u64::from(evidence.actual_crc),
+                0,
+            ];
+            send_packet(control, result, &[]).map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("sending member-read result failed: {error}"),
+                )
+            })?;
+            await_observation_checkpoint(control, mode, FaultPoint::Result, read_operation_id)?;
+            receive_member_read_exit_ack(control, mode, read_operation_id)
+        }
+        Kind::MemberBatchRead => {
+            if prefix
+                || read_frame.flags != 0
+                || read_frame.values[0] == 0
+                || read_frame.values[1] == 0
+                || read_frame.values[2..] != [0; 2]
+            {
+                return Err(protocol(
+                    PHASE_MEMBER_READ,
+                    "member-batch-read authority fields are invalid",
+                ));
+            }
+            let request_descriptor = descriptors
+                .pop()
+                .expect("member-batch-read request descriptor count was validated");
+            let completion_descriptor = descriptors
+                .pop()
+                .expect("completion descriptor count was validated");
+            let completion = sealed::validate(
+                &completion_descriptor,
+                BlobRole::Completion,
+                read_frame.values[0],
+            )
+            .map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("validating member-batch-read completion failed: {error}"),
+                )
+            })?;
+            let request = sealed::validate(
+                &request_descriptor,
+                BlobRole::MemberBatchReadRequest,
+                read_frame.values[1],
+            )
+            .map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("validating member-batch-read request failed: {error}"),
+                )
+            })?;
+            let authority = sealr::__worker_runtime::MemberReadAuthority::new(
+                original_operation_id,
+                planning,
+                completion.bytes(),
+            );
+            let batch = sealr::__worker_runtime::validate_member_batch_read(
+                source,
+                source_len,
+                authority,
+                request.bytes(),
+                read_operation_id,
+            )
+            .map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("validating member-batch-read semantics failed: {error}"),
+                )
+            })?;
+            let mut accepted = Frame::new(Kind::MemberBatchReadAccepted, read_operation_id);
+            accepted.values = [
+                read_frame.values[0],
+                completion_descriptor.as_raw_fd() as u64,
+                read_frame.values[1],
+                request_descriptor.as_raw_fd() as u64,
+            ];
+            send_packet(control, accepted, &[]).map_err(|error| {
+                protocol(
+                    PHASE_MEMBER_READ,
+                    format!("sending member-batch-read acceptance failed: {error}"),
+                )
+            })?;
 
+            let count = batch.len();
+            for batch_pos in 0..count {
+                let expected = batch.member_evidence(batch_pos).ok_or_else(|| {
+                    protocol(
+                        PHASE_MEMBER_READ,
+                        "validated batch member evidence index is out of range",
+                    )
+                })?;
+                let (proceed, mut output_descriptors) =
+                    receive_packet(control, Some(1)).map_err(|error| {
+                        protocol(
+                            PHASE_MEMBER_READ,
+                            format!("receiving member-batch-read output authority failed: {error}"),
+                        )
+                    })?;
+                require_kind_and_operation(
+                    &proceed,
+                    Kind::Proceed,
+                    read_operation_id,
+                    PHASE_MEMBER_READ,
+                )?;
+                if proceed.flags != 0
+                    || proceed.values
+                        != [
+                            expected.member_index,
+                            expected.actual_bytes,
+                            batch_pos as u64,
+                            0,
+                        ]
+                {
+                    return Err(protocol(
+                        PHASE_MEMBER_READ,
+                        "member-batch-read proceed fields are invalid",
+                    ));
+                }
+                let output = output_descriptors
+                    .pop()
+                    .expect("member-batch-read output descriptor count was validated");
+                validate_output_pipe(&output)?;
+                if batch_pos == 0 {
+                    mode.exit_at(FaultPoint::Proceed);
+                    mode.stall_at(StallPoint::ProbeExecution);
+                }
+                let mut output = File::from(output);
+                let evidence = if mode == ChildMode::CorruptMemberTail && batch_pos + 1 == count {
+                    let mut corrupting = TailCorruptingWriter::new(&mut output, 8);
+                    batch.execute_member_into(batch_pos, &mut corrupting)
+                } else {
+                    batch.execute_member_into(batch_pos, &mut output)
+                }
+                .map_err(|error| {
+                    protocol(
+                        PHASE_MEMBER_READ,
+                        format!("executing batch member read failed: {error}"),
+                    )
+                })?;
+                drop(output);
+                if evidence.actual_bytes != expected.actual_bytes
+                    || evidence.member_index != expected.member_index
+                {
+                    return Err(protocol(
+                        PHASE_MEMBER_READ,
+                        "member-batch-read output metadata differs from preflight",
+                    ));
+                }
+                let mut result = Frame::new(Kind::MemberBatchReadResult, read_operation_id);
+                result.values = [
+                    evidence.member_index,
+                    evidence.actual_bytes,
+                    u64::from(evidence.actual_crc),
+                    batch_pos as u64,
+                ];
+                send_packet(control, result, &[]).map_err(|error| {
+                    protocol(
+                        PHASE_MEMBER_READ,
+                        format!("sending member-batch-read result failed: {error}"),
+                    )
+                })?;
+            }
+            await_observation_checkpoint(control, mode, FaultPoint::Result, read_operation_id)?;
+            receive_member_read_exit_ack(control, mode, read_operation_id)
+        }
+        _ => Err(protocol(
+            PHASE_MEMBER_READ,
+            "unexpected frame kind waiting for member-read authority",
+        )),
+    }
+}
+
+fn receive_member_read_exit_ack(
+    control: rustix::fd::BorrowedFd<'_>,
+    mode: ChildMode,
+    read_operation_id: [u8; 16],
+) -> Result<(), WorkerFailure> {
     let (ack, descriptors) = receive_packet(control, Some(0)).map_err(|error| {
         protocol(
             PHASE_EXIT,

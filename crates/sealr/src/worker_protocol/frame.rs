@@ -23,6 +23,9 @@ pub enum Kind {
     MemberReadResult = 14,
     HelperChallenge = 15,
     HelperHello = 16,
+    MemberBatchRead = 17,
+    MemberBatchReadAccepted = 18,
+    MemberBatchReadResult = 19,
 }
 
 impl TryFrom<u8> for Kind {
@@ -46,6 +49,9 @@ impl TryFrom<u8> for Kind {
             14 => Ok(Self::MemberReadResult),
             15 => Ok(Self::HelperChallenge),
             16 => Ok(Self::HelperHello),
+            17 => Ok(Self::MemberBatchRead),
+            18 => Ok(Self::MemberBatchReadAccepted),
+            19 => Ok(Self::MemberBatchReadResult),
             _ => Err(FrameError::Kind(value)),
         }
     }
@@ -183,6 +189,9 @@ mod tests {
             Kind::MemberReadResult,
             Kind::HelperChallenge,
             Kind::HelperHello,
+            Kind::MemberBatchRead,
+            Kind::MemberBatchReadAccepted,
+            Kind::MemberBatchReadResult,
         ] {
             let frame = Frame::new(kind, OPERATION_ID);
             assert_eq!(Frame::decode(&frame.encode()), Ok(frame));
