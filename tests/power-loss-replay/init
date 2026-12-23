@@ -2,7 +2,7 @@
 
 fail() {
     echo "SEALR_POWER_LOSS_FAIL: $1"
-    /bin/busybox reboot -f
+    /bin/busybox reboot -f -n
     while true; do /bin/busybox sleep 1; done
 }
 
@@ -54,6 +54,8 @@ done
 echo "SEALR_POWER_LOSS_GUEST_DONE"
 if [ "${halt_mode}" = "sync-then-halt" ]; then
     /bin/busybox sync
+    /bin/busybox reboot -f
+else
+    /bin/busybox reboot -f -n
 fi
-/bin/busybox reboot -f
 while true; do /bin/busybox sleep 1; done
