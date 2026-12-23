@@ -21,6 +21,7 @@ pub enum BlobRole {
     Completion = 2,
     RetainedContent = 3,
     MemberReadRequest = 4,
+    MemberBatchReadRequest = 5,
 }
 
 impl BlobRole {
@@ -30,6 +31,7 @@ impl BlobRole {
             Self::Completion => "sealr-completion",
             Self::RetainedContent => "sealr-retained-content",
             Self::MemberReadRequest => "sealr-member-read-request",
+            Self::MemberBatchReadRequest => "sealr-member-batch-read-request",
         }
     }
 }
@@ -275,6 +277,7 @@ mod tests {
             BlobRole::Completion,
             BlobRole::RetainedContent,
             BlobRole::MemberReadRequest,
+            BlobRole::MemberBatchReadRequest,
         ] {
             let payload = b"bound semantic handoff";
             let fd = create(role, payload).unwrap();

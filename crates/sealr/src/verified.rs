@@ -19,6 +19,10 @@ pub const MAX_RETENTION_PATHS: usize = 64;
 pub const MAX_RETENTION_PATH_BYTES: usize = 4_096;
 /// Maximum aggregate UTF-8 byte length of all retention paths.
 pub const MAX_RETENTION_TOTAL_PATH_BYTES: usize = 16_384;
+/// Maximum number of distinct canonical paths accepted by one batch read.
+pub const MAX_BATCH_READ_MEMBERS: usize = 64;
+/// Maximum aggregate unretained bytes accepted by the supervised batch reader.
+pub const MAX_BATCH_READ_TOTAL_BYTES: u64 = 63 * 1024 * 1024;
 
 /// Stable category for retention-plan construction failures.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -312,6 +316,7 @@ impl RetentionBuild {
 pub enum MemberReadErrorKind {
     NotFound,
     NotFile,
+    DuplicatePath,
     LimitExceeded,
     PlatformLimit,
     AllocationFailed,
@@ -490,6 +495,18 @@ impl VerifiedArchive {
         self.inner.ir.source_digest()
     }
 
+    /// Return the 64-character lowercase hex SHA-256 root of the 64 KiB
+    /// source-chunk Merkle tree when available from the underlying snapshot.
+    pub fn source_chunk_root(&self) -> Option<&str> {
+        match &self.inner.backend {
+            VerifiedArchiveBackend::InProcess { snapshots, .. } => {
+                snapshots.original().chunk_root_hex()
+            }
+            #[cfg(target_os = "linux")]
+            VerifiedArchiveBackend::Supervised(authority) => authority.source_chunk_root(),
+        }
+    }
+
     pub fn members(&self) -> &[IrMember] {
         self.inner.ir.members()
     }
@@ -626,53 +643,258 @@ impl VerifiedArchive {
             VerifiedArchiveBackend::InProcess {
                 snapshots,
                 payloads,
-            } => {
-                let mut bytes = Vec::new();
-                bytes.try_reserve_exact(capacity).map_err(|error| {
-                    MemberReadError::new(
-                        MemberReadErrorKind::AllocationFailed,
-                        canonical_path,
-                        format!("could not reserve {expected_size} bytes: {error}"),
-                    )
-                })?;
-                let payload_spec = payloads[member_index];
-                let payload =
-                    planned_payload_reader(snapshots, &payload_spec, &member.decoded_name)
-                        .map_err(|finding| member_read_error(canonical_path, &finding))?;
-                let payload = BufReader::with_capacity(64 * 1024, payload);
-                let ratio_policy = PayloadRatioPolicy::from_scope(
-                    self.inner.ratio_scope,
-                    self.inner.budget.max_ratio,
-                    self.inner.archive_comp_bytes,
-                    0,
-                );
-                let (actual, crc, sha256) = verify_payload_with_ratio(
-                    payload,
-                    payload_spec,
-                    self.inner.budget,
-                    ratio_policy,
-                    expected_size,
-                    &mut bytes,
-                )
-                .map_err(|finding| member_read_error(canonical_path, &finding))?;
-
-                if actual != expected_size
-                    || Some(crc) != member.actual_crc
-                    || member.content_sha256.as_deref() != Some(digest_hex(&sha256).as_str())
-                {
-                    return Err(MemberReadError::new(
-                        MemberReadErrorKind::IntegrityMismatch,
-                        canonical_path,
-                        "member bytes disagree with the recorded verified evidence",
-                    ));
-                }
-                Ok(bytes)
-            }
+            } => verify_inprocess_member_full(
+                snapshots,
+                &payloads[member_index],
+                &self.inner,
+                member,
+                canonical_path,
+                expected_size,
+                capacity,
+            ),
             #[cfg(target_os = "linux")]
             VerifiedArchiveBackend::Supervised(authority) => authority
                 .read_member(canonical_path, max_bytes)
                 .map_err(|error| error.into_member_read_error(canonical_path)),
         }
+    }
+
+    /// Read up to [`MAX_BATCH_READ_MEMBERS`] distinct verified regular files in
+    /// the caller's exact path order while enforcing per-member and aggregate
+    /// byte ceilings before allocating output buffers or spawning a worker.
+    ///
+    /// Already retained members are satisfied from local capability memory;
+    /// remaining unretained members are fetched together in one backend pass
+    /// (and in one restricted worker on the supervised Linux backend). Every
+    /// member is re-verified for exact size, CRC32, and SHA-256, and no output
+    /// is returned if any member or transport step fails.
+    pub fn read_members_batch(
+        &self,
+        canonical_paths: &[&str],
+        max_member_bytes: u64,
+        max_total_bytes: u64,
+    ) -> Result<Vec<Vec<u8>>, MemberReadError> {
+        if canonical_paths.is_empty() {
+            return Ok(Vec::new());
+        }
+        if canonical_paths.len() > MAX_BATCH_READ_MEMBERS {
+            return Err(MemberReadError::new(
+                MemberReadErrorKind::LimitExceeded,
+                canonical_paths[MAX_BATCH_READ_MEMBERS],
+                format!(
+                    "batch read of {} members exceeds limit {MAX_BATCH_READ_MEMBERS}",
+                    canonical_paths.len()
+                ),
+            ));
+        }
+
+        struct BatchSlot<'a> {
+            path: &'a str,
+            member_index: usize,
+            expected_size: u64,
+            capacity: usize,
+            retained: bool,
+        }
+
+        let mut seen = BTreeSet::new();
+        let mut total_bytes = 0_u64;
+        let mut unretained_total_bytes = 0_u64;
+        let mut slots = Vec::new();
+        slots
+            .try_reserve_exact(canonical_paths.len())
+            .map_err(|error| {
+                MemberReadError::new(
+                    MemberReadErrorKind::AllocationFailed,
+                    canonical_paths[0],
+                    format!("could not reserve batch metadata: {error}"),
+                )
+            })?;
+        let mut unretained_slots = Vec::new();
+        let mut unretained_paths = Vec::new();
+
+        for (slot_index, &path) in canonical_paths.iter().enumerate() {
+            if !seen.insert(path) {
+                return Err(MemberReadError::new(
+                    MemberReadErrorKind::DuplicatePath,
+                    path,
+                    "batch read contains a duplicate canonical member path",
+                ));
+            }
+            let (member_index, expected_size) = self.verified_regular_member(path)?;
+            if expected_size > max_member_bytes {
+                return Err(MemberReadError::new(
+                    MemberReadErrorKind::LimitExceeded,
+                    path,
+                    format!(
+                        "verified size {expected_size} exceeds caller member limit {max_member_bytes}"
+                    ),
+                ));
+            }
+            total_bytes = total_bytes.checked_add(expected_size).ok_or_else(|| {
+                MemberReadError::new(
+                    MemberReadErrorKind::LimitExceeded,
+                    path,
+                    "batch read total byte count overflowed u64",
+                )
+            })?;
+            if total_bytes > max_total_bytes {
+                return Err(MemberReadError::new(
+                    MemberReadErrorKind::LimitExceeded,
+                    path,
+                    format!(
+                        "batch read total {total_bytes} exceeds caller limit {max_total_bytes}"
+                    ),
+                ));
+            }
+            let capacity = usize::try_from(expected_size).map_err(|_| {
+                MemberReadError::new(
+                    MemberReadErrorKind::PlatformLimit,
+                    path,
+                    format!("verified size {expected_size} does not fit this platform"),
+                )
+            })?;
+            let retained = if let Some(retained) = self.retained_member(path) {
+                if retained.len() as u64 != expected_size {
+                    return Err(MemberReadError::new(
+                        MemberReadErrorKind::IntegrityMismatch,
+                        path,
+                        "retained member size disagrees with verified evidence",
+                    ));
+                }
+                true
+            } else {
+                unretained_total_bytes = unretained_total_bytes
+                    .checked_add(expected_size)
+                    .ok_or_else(|| {
+                        MemberReadError::new(
+                            MemberReadErrorKind::LimitExceeded,
+                            path,
+                            "unretained batch read total byte count overflowed u64",
+                        )
+                    })?;
+                unretained_slots.push(slot_index);
+                unretained_paths.push(path);
+                false
+            };
+            slots.push(BatchSlot {
+                path,
+                member_index,
+                expected_size,
+                capacity,
+                retained,
+            });
+        }
+
+        #[cfg(target_os = "linux")]
+        if matches!(self.inner.backend, VerifiedArchiveBackend::Supervised(_))
+            && !unretained_paths.is_empty()
+            && unretained_total_bytes > MAX_BATCH_READ_TOTAL_BYTES
+        {
+            return Err(MemberReadError::new(
+                MemberReadErrorKind::LimitExceeded,
+                unretained_paths[0],
+                format!(
+                    "unretained batch size {unretained_total_bytes} exceeds supervised ceiling {MAX_BATCH_READ_TOTAL_BYTES}"
+                ),
+            ));
+        }
+
+        let mut ordered_outputs: Vec<Option<Vec<u8>>> = Vec::new();
+        ordered_outputs
+            .try_reserve_exact(slots.len())
+            .map_err(|error| {
+                MemberReadError::new(
+                    MemberReadErrorKind::AllocationFailed,
+                    canonical_paths[0],
+                    format!("could not reserve batch output slots: {error}"),
+                )
+            })?;
+        ordered_outputs.resize_with(slots.len(), || None);
+
+        if !unretained_slots.is_empty() {
+            match &self.inner.backend {
+                VerifiedArchiveBackend::InProcess {
+                    snapshots,
+                    payloads,
+                } => {
+                    for &slot_index in &unretained_slots {
+                        let slot = &slots[slot_index];
+                        let member = &self.inner.ir.members()[slot.member_index];
+                        let bytes = verify_inprocess_member_full(
+                            snapshots,
+                            &payloads[slot.member_index],
+                            &self.inner,
+                            member,
+                            slot.path,
+                            slot.expected_size,
+                            slot.capacity,
+                        )?;
+                        ordered_outputs[slot_index] = Some(bytes);
+                    }
+                }
+                #[cfg(target_os = "linux")]
+                VerifiedArchiveBackend::Supervised(authority) => {
+                    let fetched = authority
+                        .read_members_batch(
+                            &unretained_paths,
+                            max_member_bytes,
+                            unretained_total_bytes,
+                        )
+                        .map_err(|error| error.into_member_read_error(unretained_paths[0]))?;
+                    if fetched.len() != unretained_slots.len() {
+                        return Err(MemberReadError::new(
+                            MemberReadErrorKind::IntegrityMismatch,
+                            unretained_paths[0],
+                            "supervised batch read returned the wrong number of members",
+                        ));
+                    }
+                    for (slot_index, bytes) in unretained_slots.into_iter().zip(fetched) {
+                        ordered_outputs[slot_index] = Some(bytes);
+                    }
+                }
+            }
+        }
+
+        let mut result = Vec::new();
+        result.try_reserve_exact(slots.len()).map_err(|error| {
+            MemberReadError::new(
+                MemberReadErrorKind::AllocationFailed,
+                canonical_paths[0],
+                format!("could not reserve final batch output vector: {error}"),
+            )
+        })?;
+        for (slot, maybe_bytes) in slots.iter().zip(ordered_outputs) {
+            if let Some(bytes) = maybe_bytes {
+                result.push(bytes);
+                continue;
+            }
+            debug_assert!(slot.retained);
+            let retained = self.retained_member(slot.path).ok_or_else(|| {
+                MemberReadError::new(
+                    MemberReadErrorKind::IntegrityMismatch,
+                    slot.path,
+                    "retained member disappeared during batch assembly",
+                )
+            })?;
+            if retained.len() as u64 != slot.expected_size {
+                return Err(MemberReadError::new(
+                    MemberReadErrorKind::IntegrityMismatch,
+                    slot.path,
+                    "retained member size disagrees with verified evidence",
+                ));
+            }
+            let mut copy = Vec::new();
+            copy.try_reserve_exact(slot.capacity).map_err(|error| {
+                MemberReadError::new(
+                    MemberReadErrorKind::AllocationFailed,
+                    slot.path,
+                    format!("could not reserve {} bytes: {error}", slot.expected_size),
+                )
+            })?;
+            copy.extend_from_slice(retained);
+            result.push(copy);
+        }
+        Ok(result)
     }
 
     /// Verified bounded-prefix read.
@@ -784,6 +1006,55 @@ impl VerifiedArchive {
             }
         }
     }
+}
+
+fn verify_inprocess_member_full(
+    snapshots: &SnapshotSet<'static>,
+    payload_spec: &PayloadPlan,
+    inner: &VerifiedArchiveInner,
+    member: &IrMember,
+    canonical_path: &str,
+    expected_size: u64,
+    capacity: usize,
+) -> Result<Vec<u8>, MemberReadError> {
+    let mut bytes = Vec::new();
+    bytes.try_reserve_exact(capacity).map_err(|error| {
+        MemberReadError::new(
+            MemberReadErrorKind::AllocationFailed,
+            canonical_path,
+            format!("could not reserve {expected_size} bytes: {error}"),
+        )
+    })?;
+    let payload = planned_payload_reader(snapshots, payload_spec, &member.decoded_name)
+        .map_err(|finding| member_read_error(canonical_path, &finding))?;
+    let payload = BufReader::with_capacity(64 * 1024, payload);
+    let ratio_policy = PayloadRatioPolicy::from_scope(
+        inner.ratio_scope,
+        inner.budget.max_ratio,
+        inner.archive_comp_bytes,
+        0,
+    );
+    let (actual, crc, sha256) = verify_payload_with_ratio(
+        payload,
+        *payload_spec,
+        inner.budget,
+        ratio_policy,
+        expected_size,
+        &mut bytes,
+    )
+    .map_err(|finding| member_read_error(canonical_path, &finding))?;
+
+    if actual != expected_size
+        || Some(crc) != member.actual_crc
+        || member.content_sha256.as_deref() != Some(digest_hex(&sha256).as_str())
+    {
+        return Err(MemberReadError::new(
+            MemberReadErrorKind::IntegrityMismatch,
+            canonical_path,
+            "member bytes disagree with the recorded verified evidence",
+        ));
+    }
+    Ok(bytes)
 }
 
 /// A bounded sink that retains only the leading bytes of a fully streamed and

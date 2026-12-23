@@ -6,9 +6,11 @@ use std::io::{BufReader, Write};
 use super::{
     InvocationBinding, PlanningDisposition, PlanningRecord, RequestedEffect, RetentionBinding,
     ValidatedPlanningRecord, decode_completion, decode_planning_binding,
-    decode_planning_for_worker, encode_planning, parse_hex_32, retained_content,
+    decode_planning_for_member_read_len, decode_planning_for_worker, encode_planning, parse_hex_32,
+    retained_content,
 };
 use crate::apply::PlanningContext;
+use crate::chunk_merkle;
 use crate::findings::Finding;
 use crate::ir::{ArchiveIR, MemberVerification};
 use crate::materialize::StageWriteRoot;
@@ -100,6 +102,14 @@ pub struct ValidatedMemberRead {
     planning: ValidatedPlanningRecord,
     snapshot: SourceSnapshot<'static>,
     request: super::member_read::MemberReadRequest,
+}
+
+/// A canonical bounded batch read bound to exact touched source chunks, plan,
+/// and completion.
+pub struct ValidatedMemberBatchRead {
+    planning: ValidatedPlanningRecord,
+    snapshot: SourceSnapshot<'static>,
+    request: super::member_read::MemberBatchReadRequest,
 }
 
 /// Exact evidence for one isolated member-read result.
@@ -410,6 +420,238 @@ impl ExecutedOperation {
     }
 }
 
+/// Validate a sealed member-read plan against the worker's regular-file
+/// descriptor without reading or hashing the whole archive.
+pub fn validate_member_read_plan(
+    source: &File,
+    source_len: u64,
+    operation_id: [u8; 16],
+    planning: &[u8],
+    kind: OperationKind,
+) -> Result<(), String> {
+    let metadata = source
+        .metadata()
+        .map_err(|error| format!("read worker source metadata: {error}"))?;
+    if !metadata.is_file() {
+        return Err("worker source descriptor is not a regular file".to_owned());
+    }
+    if metadata.len() != source_len {
+        return Err(format!(
+            "worker source length is {}; expected {source_len}",
+            metadata.len()
+        ));
+    }
+    decode_planning_for_member_read_len(
+        planning,
+        operation_id,
+        Some(kind.requested_effect()),
+        source_len,
+    )
+    .map_err(debug_error)?;
+    Ok(())
+}
+
+/// Create one canonical caller-bounded chunk-bound request from the supervisor's
+/// retained snapshot and verify only the touched 64 KiB chunks.
+pub(crate) fn create_chunk_bound_member_read_request(
+    snapshot: &SourceSnapshot<'_>,
+    authority: MemberReadAuthority<'_>,
+    read_operation_id: [u8; 16],
+    canonical_path: &str,
+    max_bytes: u64,
+    prefix: bool,
+) -> Result<(Vec<u8>, MemberReadEvidence), String> {
+    let chunk_tree = snapshot
+        .chunk_tree()
+        .ok_or_else(|| "supervisor snapshot lacks a source chunk Merkle tree".to_owned())?;
+    let planning = bind_member_read_plan_only(authority, snapshot.len())?;
+    let kind = if prefix {
+        super::member_read::MemberReadKind::Prefix
+    } else {
+        super::member_read::MemberReadKind::Full
+    };
+    let encoded = {
+        #[cfg(feature = "__internal-phase-trace")]
+        let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::PlanValidation);
+        super::member_read::encode_chunk_bound(
+            &planning,
+            authority.completion,
+            chunk_tree,
+            read_operation_id,
+            canonical_path,
+            max_bytes,
+            kind,
+        )
+        .map_err(debug_error)?
+    };
+    let decoded = super::member_read::decode_chunk_bound(
+        &planning,
+        authority.completion,
+        &encoded,
+        read_operation_id,
+        kind,
+    )
+    .map_err(debug_error)?;
+    {
+        #[cfg(feature = "__internal-phase-trace")]
+        let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::SourceHash);
+        chunk_merkle::verify_snapshot_chunks(snapshot, &decoded.chunk_commitment.chunks)
+            .map_err(debug_error)?;
+    }
+    Ok((encoded, member_read_evidence(&decoded.base)))
+}
+
+/// Validate a streamed chunk-bound member read against the supervisor's retained
+/// snapshot chunk root and completion without re-hashing the complete archive.
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn validate_chunk_bound_member_read_stream_result(
+    snapshot: &SourceSnapshot<'_>,
+    authority: MemberReadAuthority<'_>,
+    request: &[u8],
+    read_operation_id: [u8; 16],
+    prefix: bool,
+    actual_bytes: u64,
+    actual_crc: u32,
+    actual_sha256: [u8; 32],
+    retained_bytes: u64,
+) -> Result<MemberReadEvidence, String> {
+    let chunk_tree = snapshot
+        .chunk_tree()
+        .ok_or_else(|| "supervisor snapshot lacks a source chunk Merkle tree".to_owned())?;
+    let planning = bind_member_read_plan_only(authority, snapshot.len())?;
+    let kind = if prefix {
+        super::member_read::MemberReadKind::Prefix
+    } else {
+        super::member_read::MemberReadKind::Full
+    };
+    let decoded = super::member_read::validate_chunk_bound_stream_result(
+        &planning,
+        authority.completion,
+        request,
+        read_operation_id,
+        chunk_tree.root(),
+        super::member_read::MemberReadStreamEvidence {
+            actual_bytes,
+            actual_crc,
+            actual_sha256,
+            retained_bytes,
+        },
+        kind,
+    )
+    .map_err(debug_error)?;
+    Ok(member_read_evidence(&decoded.base))
+}
+
+/// Create one canonical chunk-bound batch read request from the supervisor's
+/// retained snapshot and verify only the union of touched 64 KiB chunks.
+pub(crate) fn create_member_batch_read_request(
+    snapshot: &SourceSnapshot<'_>,
+    authority: MemberReadAuthority<'_>,
+    read_operation_id: [u8; 16],
+    canonical_paths: &[&str],
+    max_member_bytes: u64,
+    max_total_bytes: u64,
+) -> Result<(Vec<u8>, Vec<MemberReadEvidence>), String> {
+    let chunk_tree = snapshot
+        .chunk_tree()
+        .ok_or_else(|| "supervisor snapshot lacks a source chunk Merkle tree".to_owned())?;
+    let planning = bind_member_read_plan_only(authority, snapshot.len())?;
+    let encoded = {
+        #[cfg(feature = "__internal-phase-trace")]
+        let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::PlanValidation);
+        super::member_read::encode_batch(
+            &planning,
+            authority.completion,
+            chunk_tree,
+            read_operation_id,
+            canonical_paths,
+            max_member_bytes,
+            max_total_bytes,
+        )
+        .map_err(debug_error)?
+    };
+    let decoded = super::member_read::decode_batch(
+        &planning,
+        authority.completion,
+        &encoded,
+        read_operation_id,
+    )
+    .map_err(debug_error)?;
+    {
+        #[cfg(feature = "__internal-phase-trace")]
+        let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::SourceHash);
+        chunk_merkle::verify_snapshot_chunks(snapshot, &decoded.chunk_commitment.chunks)
+            .map_err(debug_error)?;
+    }
+    let evidence = decoded.items.iter().map(batch_item_evidence).collect();
+    Ok((encoded, evidence))
+}
+
+/// Bind a canonical bounded batch-read request to the worker's exact source
+/// descriptor after verifying only the committed touched 64 KiB source chunks.
+pub fn validate_member_batch_read(
+    source: File,
+    source_len: u64,
+    authority: MemberReadAuthority<'_>,
+    request: &[u8],
+    read_operation_id: [u8; 16],
+) -> Result<ValidatedMemberBatchRead, String> {
+    let planning = bind_member_read_plan_only(authority, source_len)?;
+    let decoded = {
+        #[cfg(feature = "__internal-phase-trace")]
+        let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::PlanValidation);
+        super::member_read::decode_batch(
+            &planning,
+            authority.completion,
+            request,
+            read_operation_id,
+        )
+        .map_err(debug_error)?
+    };
+    let snapshot = {
+        #[cfg(feature = "__internal-phase-trace")]
+        let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::SourceHash);
+        SourceSnapshot::from_worker_file_chunks(
+            source,
+            Some("authenticated-member-read-source".to_owned()),
+            source_len,
+            planning.record.binding.budget.max_archive_bytes,
+            &decoded.chunk_commitment.chunks,
+        )
+        .map_err(debug_error)?
+    };
+    Ok(ValidatedMemberBatchRead {
+        planning,
+        snapshot,
+        request: decoded,
+    })
+}
+
+/// Validate all streamed batch-read outputs against the supervisor's retained
+/// snapshot chunk root, request, and completion without re-hashing the archive.
+pub(crate) fn validate_member_batch_read_stream_results(
+    snapshot: &SourceSnapshot<'_>,
+    authority: MemberReadAuthority<'_>,
+    request: &[u8],
+    read_operation_id: [u8; 16],
+    results: &[(u64, u32, [u8; 32])],
+) -> Result<Vec<MemberReadEvidence>, String> {
+    let chunk_tree = snapshot
+        .chunk_tree()
+        .ok_or_else(|| "supervisor snapshot lacks a source chunk Merkle tree".to_owned())?;
+    let planning = bind_member_read_plan_only(authority, snapshot.len())?;
+    let decoded = super::member_read::validate_batch_stream_results(
+        &planning,
+        authority.completion,
+        request,
+        read_operation_id,
+        chunk_tree.root(),
+        results,
+    )
+    .map_err(debug_error)?;
+    Ok(decoded.items.iter().map(batch_item_evidence).collect())
+}
+
 /// Create one canonical caller-bounded request from an already authorized
 /// plan and completion. No codec executes during this preflight.
 pub fn create_member_read_request(
@@ -503,6 +745,39 @@ fn validate_member_read_kind(
     read_operation_id: [u8; 16],
     kind: super::member_read::MemberReadKind,
 ) -> Result<ValidatedMemberRead, String> {
+    if super::member_read::peek_chunk_bound_kind(request).is_some() {
+        let planning = bind_member_read_plan_only(authority, source_len)?;
+        let decoded = {
+            #[cfg(feature = "__internal-phase-trace")]
+            let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::PlanValidation);
+            super::member_read::decode_chunk_bound(
+                &planning,
+                authority.completion,
+                request,
+                read_operation_id,
+                kind,
+            )
+            .map_err(debug_error)?
+        };
+        let snapshot = {
+            #[cfg(feature = "__internal-phase-trace")]
+            let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::SourceHash);
+            SourceSnapshot::from_worker_file_chunks(
+                source,
+                Some("authenticated-member-read-source".to_owned()),
+                source_len,
+                planning.record.binding.budget.max_archive_bytes,
+                &decoded.chunk_commitment.chunks,
+            )
+            .map_err(debug_error)?
+        };
+        return Ok(ValidatedMemberRead {
+            planning,
+            snapshot,
+            request: decoded.base,
+        });
+    }
+
     let (planning, snapshot) = bind_member_read_source(source, source_len, authority)?;
     #[cfg(feature = "__internal-phase-trace")]
     let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::PlanValidation);
@@ -701,41 +976,122 @@ impl ValidatedMemberRead {
     /// Decode only the selected planned payload range into a backpressured
     /// output, then recheck complete authorized size, CRC32, and SHA-256.
     pub fn execute_into(self, output: &mut impl Write) -> Result<MemberReadEvidence, String> {
-        let planned = self
-            .planning
-            .record
-            .ir
-            .as_ref()
-            .and_then(|ir| ir.members().get(self.request.member_index))
-            .ok_or_else(|| "validated member-read index is absent from its plan".to_owned())?;
-        if planned.canonical_path != self.request.path {
-            return Err("validated member-read path drifted from its plan".to_owned());
-        }
-        let payload =
-            zip_ranges::planned_payload_reader(&self.snapshot, planned).map_err(debug_error)?;
-        let payload = BufReader::with_capacity(64 * 1024, payload);
-        let (actual, crc, sha256) = verify_payload(
-            payload,
-            PayloadPlan::from_ir(planned),
-            self.planning.record.binding.budget,
+        execute_verified_member_into(
+            &self.planning,
+            &self.snapshot,
+            self.request.member_index,
+            &self.request.path,
             self.request.expected_size,
+            self.request.retained_bytes(),
+            self.request.expected_crc,
+            self.request.expected_sha256,
             output,
         )
-        .map_err(debug_error)?;
-        if actual != self.request.expected_size
-            || crc != self.request.expected_crc
-            || sha256 != self.request.expected_sha256
-        {
-            return Err(
-                "isolated member read disagrees with authorized completion evidence".to_owned(),
-            );
-        }
-        Ok(MemberReadEvidence {
-            member_index: self.request.member_index as u64,
-            actual_bytes: actual,
-            retained_bytes: self.request.retained_bytes(),
-            actual_crc: crc,
-        })
+    }
+}
+
+impl ValidatedMemberBatchRead {
+    pub fn len(&self) -> usize {
+        self.request.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.request.items.is_empty()
+    }
+
+    pub fn member_evidence(&self, batch_index: usize) -> Option<MemberReadEvidence> {
+        self.request.items.get(batch_index).map(batch_item_evidence)
+    }
+
+    pub fn execute_member_into(
+        &self,
+        batch_index: usize,
+        output: &mut impl Write,
+    ) -> Result<MemberReadEvidence, String> {
+        let item = self
+            .request
+            .items
+            .get(batch_index)
+            .ok_or_else(|| "batch-read item index is out of range".to_owned())?;
+        execute_verified_member_into(
+            &self.planning,
+            &self.snapshot,
+            item.member_index,
+            &item.path,
+            item.expected_size,
+            item.expected_size,
+            item.expected_crc,
+            item.expected_sha256,
+            output,
+        )
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn execute_verified_member_into(
+    planning: &ValidatedPlanningRecord,
+    snapshot: &SourceSnapshot<'static>,
+    member_index: usize,
+    path: &str,
+    expected_size: u64,
+    retained_bytes: u64,
+    expected_crc: u32,
+    expected_sha256: [u8; 32],
+    output: &mut impl Write,
+) -> Result<MemberReadEvidence, String> {
+    let planned = planning
+        .record
+        .ir
+        .as_ref()
+        .and_then(|ir| ir.members().get(member_index))
+        .ok_or_else(|| "validated member-read index is absent from its plan".to_owned())?;
+    if planned.canonical_path != path {
+        return Err("validated member-read path drifted from its plan".to_owned());
+    }
+    let payload = zip_ranges::planned_payload_reader(snapshot, planned).map_err(debug_error)?;
+    let payload = BufReader::with_capacity(64 * 1024, payload);
+    let (actual, crc, sha256) = verify_payload(
+        payload,
+        PayloadPlan::from_ir(planned),
+        planning.record.binding.budget,
+        expected_size,
+        output,
+    )
+    .map_err(debug_error)?;
+    if actual != expected_size || crc != expected_crc || sha256 != expected_sha256 {
+        return Err(
+            "isolated member read disagrees with authorized completion evidence".to_owned(),
+        );
+    }
+    Ok(MemberReadEvidence {
+        member_index: member_index as u64,
+        actual_bytes: actual,
+        retained_bytes,
+        actual_crc: crc,
+    })
+}
+
+fn bind_member_read_plan_only(
+    authority: MemberReadAuthority<'_>,
+    source_len: u64,
+) -> Result<ValidatedPlanningRecord, String> {
+    #[cfg(feature = "__internal-phase-trace")]
+    let _span = crate::phase_trace::Span::start(crate::phase_trace::Phase::PlanValidation);
+    decode_planning_for_member_read_len(
+        authority.planning,
+        authority.operation_id,
+        None,
+        source_len,
+    )
+    .map_err(debug_error)
+}
+
+fn batch_item_evidence(item: &super::member_read::MemberBatchReadItem) -> MemberReadEvidence {
+    MemberReadEvidence {
+        member_index: item.member_index as u64,
+        actual_bytes: item.expected_size,
+        retained_bytes: item.expected_size,
+        actual_crc: item.expected_crc,
     }
 }
 
@@ -1346,6 +1702,429 @@ mod tests {
         assert_eq!(
             authorized.findings.last().map(|finding| finding.code),
             Some(crate::FindingCode::CrcMismatch)
+        );
+    }
+
+    fn multi_member_wide_zip(member_count: usize, pad_len: usize) -> Vec<u8> {
+        let mut cursor = Cursor::new(Vec::new());
+        {
+            let mut writer = ZipWriter::new(&mut cursor);
+            let options = SimpleFileOptions::default()
+                .compression_method(CompressionMethod::Deflated)
+                .last_modified_time(zip::DateTime::default());
+            for index in 0..member_count {
+                writer
+                    .start_file(format!("m{index:02}.bin"), options)
+                    .unwrap();
+                let payload = format!("member-{index}-payload-");
+                writer.write_all(payload.as_bytes()).unwrap();
+            }
+            if pad_len > 0 {
+                writer
+                    .start_file(
+                        "pad.bin",
+                        SimpleFileOptions::default().compression_method(CompressionMethod::Stored),
+                    )
+                    .unwrap();
+                writer.write_all(&vec![0xA5_u8; pad_len]).unwrap();
+            }
+            writer.start_file("empty.txt", options).unwrap();
+            writer.add_directory("dir/", options).unwrap();
+            writer.finish().unwrap();
+        }
+        cursor.into_inner()
+    }
+
+    #[test]
+    fn chunk_bound_single_and_prefix_reads_detect_touched_chunk_tampering() {
+        let source = multi_member_wide_zip(3, crate::chunk_merkle::SOURCE_CHUNK_BYTES * 3);
+        let policy = Policy::default_v1();
+        let context =
+            PlanningContext::compile(&policy, ZipInterpretationProfile::StrictAsciiV2).unwrap();
+        let request = Source::Bytes {
+            path: Some("wide.zip"),
+            data: &source,
+        };
+        let ready = match plan_source(&request, context).unwrap() {
+            PlanDecision::Ready(ready) => ready,
+            PlanDecision::Terminal(terminal) => panic!("unexpected terminal plan: {terminal:?}"),
+        };
+        let (snapshot, ir, _payloads, findings, context) = ready.into_parts();
+        let operation_id = [0x91; 16];
+        let planning = prepare_ready_plan(
+            &snapshot,
+            &ir,
+            &findings,
+            &context,
+            operation_id,
+            OperationKind::Inspect,
+            None,
+            None,
+        )
+        .unwrap();
+        let temp = TempSource::create(&source);
+        validate_member_read_plan(
+            &temp.open(),
+            source.len() as u64,
+            operation_id,
+            &planning,
+            OperationKind::Inspect,
+        )
+        .unwrap();
+        let executed = validate_operation(
+            temp.open(),
+            source.len() as u64,
+            operation_id,
+            &planning,
+            OperationKind::Inspect,
+        )
+        .unwrap()
+        .execute(None)
+        .unwrap();
+        let completion = executed.completion().to_vec();
+        let authority = MemberReadAuthority::new(operation_id, &planning, &completion);
+
+        let full_id = [0x92; 16];
+        let (full_req, full_ev) = create_chunk_bound_member_read_request(
+            &snapshot, authority, full_id, "m01.bin", 1024, false,
+        )
+        .unwrap();
+        assert!(
+            create_chunk_bound_member_read_request(
+                &snapshot,
+                authority,
+                full_id,
+                "m01.bin",
+                full_ev.actual_bytes - 1,
+                false,
+            )
+            .is_err()
+        );
+        let validated_full = validate_member_read(
+            temp.open(),
+            source.len() as u64,
+            authority,
+            &full_req,
+            full_id,
+        )
+        .unwrap();
+        let mut out = Vec::new();
+        let ev = validated_full.execute_into(&mut out).unwrap();
+        assert_eq!(out, b"member-1-payload-");
+        assert_eq!(ev, full_ev);
+        validate_chunk_bound_member_read_stream_result(
+            &snapshot,
+            authority,
+            &full_req,
+            full_id,
+            false,
+            out.len() as u64,
+            crc32fast::hash(&out),
+            Sha256::digest(&out).into(),
+            out.len() as u64,
+        )
+        .unwrap();
+
+        // Prefix request cross-kind must fail against full validator and succeed against prefix.
+        let prefix_id = [0x93; 16];
+        let (prefix_req, prefix_ev) = create_chunk_bound_member_read_request(
+            &snapshot, authority, prefix_id, "m01.bin", 6, true,
+        )
+        .unwrap();
+        assert_eq!(prefix_ev.retained_bytes, 6);
+        assert!(
+            validate_member_read(
+                temp.open(),
+                source.len() as u64,
+                authority,
+                &prefix_req,
+                prefix_id,
+            )
+            .is_err()
+        );
+        let validated_prefix = validate_member_prefix_read(
+            temp.open(),
+            source.len() as u64,
+            authority,
+            &prefix_req,
+            prefix_id,
+        )
+        .unwrap();
+        let mut prefix_stream = Vec::new();
+        validated_prefix.execute_into(&mut prefix_stream).unwrap();
+        assert!(
+            validate_chunk_bound_member_read_stream_result(
+                &snapshot,
+                authority,
+                &prefix_req,
+                prefix_id,
+                true,
+                prefix_stream.len() as u64,
+                crc32fast::hash(&prefix_stream),
+                Sha256::digest(&prefix_stream).into(),
+                5,
+            )
+            .is_err()
+        );
+
+        // Zero-byte member still binds chunk 0 cleanly.
+        let empty_id = [0x94; 16];
+        let (empty_req, empty_ev) = create_chunk_bound_member_read_request(
+            &snapshot,
+            authority,
+            empty_id,
+            "empty.txt",
+            0,
+            false,
+        )
+        .unwrap();
+        assert_eq!(empty_ev.actual_bytes, 0);
+        let mut empty_out = Vec::new();
+        validate_member_read(
+            temp.open(),
+            source.len() as u64,
+            authority,
+            &empty_req,
+            empty_id,
+        )
+        .unwrap()
+        .execute_into(&mut empty_out)
+        .unwrap();
+        assert!(empty_out.is_empty());
+
+        // Mutating an untouched chunk of pad.bin still permits reading m01.bin.
+        let pad_offset = ir
+            .members()
+            .iter()
+            .find(|m| m.canonical_path == "pad.bin")
+            .unwrap()
+            .zip_evidence()
+            .unwrap()
+            .source_ranges
+            .compressed_payload
+            .offset as usize;
+        let untouched_chunk_offset =
+            ((pad_offset / crate::SOURCE_CHUNK_BYTES) + 2) * crate::SOURCE_CHUNK_BYTES + 13;
+        let mut untouched_mut = source.clone();
+        untouched_mut[untouched_chunk_offset] ^= 0xff;
+        let untouched_file = TempSource::create(&untouched_mut);
+        let mut out_untouched = Vec::new();
+        validate_member_read(
+            untouched_file.open(),
+            untouched_mut.len() as u64,
+            authority,
+            &full_req,
+            full_id,
+        )
+        .unwrap()
+        .execute_into(&mut out_untouched)
+        .unwrap();
+        assert_eq!(out_untouched, b"member-1-payload-");
+
+        // Mutating 1 byte inside m01.bin's touched chunk fails before execution.
+        let touched_offset = ir
+            .members()
+            .iter()
+            .find(|m| m.canonical_path == "m01.bin")
+            .unwrap()
+            .zip_evidence()
+            .unwrap()
+            .source_ranges
+            .compressed_payload
+            .offset as usize;
+        let mut touched_mut = source.clone();
+        touched_mut[touched_offset] ^= 1;
+        let touched_file = TempSource::create(&touched_mut);
+        assert!(
+            validate_member_read(
+                touched_file.open(),
+                touched_mut.len() as u64,
+                authority,
+                &full_req,
+                full_id,
+            )
+            .is_err()
+        );
+
+        // Wrong snapshot chunk root fails stream validation.
+        let mut other_bytes = source;
+        other_bytes[0] ^= 1;
+        let wrong_snap = SourceSnapshot::owned(None, other_bytes);
+        assert!(
+            validate_chunk_bound_member_read_stream_result(
+                &wrong_snap,
+                authority,
+                &full_req,
+                full_id,
+                false,
+                out.len() as u64,
+                crc32fast::hash(&out),
+                Sha256::digest(&out).into(),
+                out.len() as u64,
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn batch_member_reads_bind_chunks_and_enforce_limits_and_order() {
+        let source = multi_member_wide_zip(65, crate::chunk_merkle::SOURCE_CHUNK_BYTES * 2);
+        let policy = Policy::default_v1();
+        let context =
+            PlanningContext::compile(&policy, ZipInterpretationProfile::StrictAsciiV2).unwrap();
+        let request = Source::Bytes {
+            path: Some("batch65.zip"),
+            data: &source,
+        };
+        let ready = match plan_source(&request, context).unwrap() {
+            PlanDecision::Ready(ready) => ready,
+            PlanDecision::Terminal(terminal) => panic!("unexpected terminal plan: {terminal:?}"),
+        };
+        let (snapshot, ir, _payloads, findings, context) = ready.into_parts();
+        let operation_id = [0xa1; 16];
+        let planning = prepare_ready_plan(
+            &snapshot,
+            &ir,
+            &findings,
+            &context,
+            operation_id,
+            OperationKind::Inspect,
+            None,
+            None,
+        )
+        .unwrap();
+        let temp = TempSource::create(&source);
+        let executed = validate_operation(
+            temp.open(),
+            source.len() as u64,
+            operation_id,
+            &planning,
+            OperationKind::Inspect,
+        )
+        .unwrap()
+        .execute(None)
+        .unwrap();
+        let completion = executed.completion().to_vec();
+        let authority = MemberReadAuthority::new(operation_id, &planning, &completion);
+
+        let batch_op = [0xa2; 16];
+        let owned_paths: Vec<String> = (0..64).rev().map(|i| format!("m{i:02}.bin")).collect();
+        let batch_paths: Vec<&str> = owned_paths.iter().map(String::as_str).collect();
+        let (batch_req, expected) = create_member_batch_read_request(
+            &snapshot,
+            authority,
+            batch_op,
+            &batch_paths,
+            1024,
+            1024 * 64,
+        )
+        .unwrap();
+        assert_eq!(expected.len(), 64);
+
+        let validated = validate_member_batch_read(
+            temp.open(),
+            source.len() as u64,
+            authority,
+            &batch_req,
+            batch_op,
+        )
+        .unwrap();
+        assert_eq!(validated.len(), 64);
+
+        let mut results = Vec::with_capacity(64);
+        for (pos, path) in batch_paths.iter().enumerate() {
+            let mut out = Vec::new();
+            let ev = validated.execute_member_into(pos, &mut out).unwrap();
+            let expected_idx = 63 - pos;
+            assert_eq!(out, format!("member-{expected_idx}-payload-").as_bytes());
+            assert_eq!(ev, expected[pos]);
+            assert_eq!(path, &owned_paths[pos]);
+            results.push((
+                out.len() as u64,
+                crc32fast::hash(&out),
+                Sha256::digest(&out).into(),
+            ));
+        }
+        validate_member_batch_read_stream_results(
+            &snapshot, authority, &batch_req, batch_op, &results,
+        )
+        .unwrap();
+
+        // Tampering any one stream result must fail batch verification.
+        let mut tampered_results = results;
+        tampered_results[3].1 ^= 1;
+        assert!(
+            validate_member_batch_read_stream_results(
+                &snapshot,
+                authority,
+                &batch_req,
+                batch_op,
+                &tampered_results,
+            )
+            .is_err()
+        );
+
+        // Reject 0, 65, duplicate, directory, missing, and over-ceiling requests.
+        assert!(
+            create_member_batch_read_request(&snapshot, authority, batch_op, &[], 1024, 1024)
+                .is_err()
+        );
+        let too_many_owned: Vec<String> = (0..65).map(|i| format!("m{i:02}.bin")).collect();
+        let too_many: Vec<&str> = too_many_owned.iter().map(String::as_str).collect();
+        assert!(
+            create_member_batch_read_request(
+                &snapshot,
+                authority,
+                batch_op,
+                &too_many,
+                1024,
+                1024 * 65,
+            )
+            .is_err()
+        );
+        assert!(
+            create_member_batch_read_request(
+                &snapshot,
+                authority,
+                batch_op,
+                &["m00.bin", "m00.bin"],
+                1024,
+                1024,
+            )
+            .is_err()
+        );
+        assert!(
+            create_member_batch_read_request(
+                &snapshot,
+                authority,
+                batch_op,
+                &["m00.bin", "dir"],
+                1024,
+                1024,
+            )
+            .is_err()
+        );
+        assert!(
+            create_member_batch_read_request(
+                &snapshot,
+                authority,
+                batch_op,
+                &["m00.bin", "missing.bin"],
+                1024,
+                1024,
+            )
+            .is_err()
+        );
+        assert!(
+            create_member_batch_read_request(
+                &snapshot,
+                authority,
+                batch_op,
+                &["m00.bin", "m01.bin"],
+                1024,
+                super::super::MAX_ISOLATED_READ_BYTES + 1,
+            )
+            .is_err()
         );
     }
 }
