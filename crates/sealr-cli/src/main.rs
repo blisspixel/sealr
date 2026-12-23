@@ -21,11 +21,16 @@ use serde::Serialize;
 const AFTER_HELP: &str = "\
 Formats:
   zip, zip64
-  tar-ustar, tar-pax
+  tar-ustar, tar-ustar-v2
+  tar-pax, tar-pax-v2
   tar-gnu-longname
+  tar-gnu-longname-v2
   tar-gzip-ustar
+  tar-gzip-ustar-v2
   tar-gzip-pax
+  tar-gzip-pax-v2
   tar-gzip-gnu-longname
+  tar-gzip-gnu-longname-v2
   tar-zstd-ustar, tar-xz-ustar
   tar-bzip2-ustar
   7z-copy
@@ -223,11 +228,17 @@ enum CliFormat {
     Zip,
     Zip64,
     TarUstar,
+    TarUstarV2,
     TarGzipUstar,
+    TarGzipUstarV2,
     TarPax,
+    TarPaxV2,
     TarGnuLongName,
+    TarGnuLongNameV2,
     TarGzipPax,
+    TarGzipPaxV2,
     TarGzipGnuLongName,
+    TarGzipGnuLongNameV2,
     TarZstdUstar,
     TarXzUstar,
     TarBzip2Ustar,
@@ -239,11 +250,17 @@ fn parse_cli_format(raw: &str) -> Result<CliFormat, String> {
         "zip" => Ok(CliFormat::Zip),
         "zip64" => Ok(CliFormat::Zip64),
         "tar-ustar" => Ok(CliFormat::TarUstar),
+        "tar-ustar-v2" => Ok(CliFormat::TarUstarV2),
         "tar-gzip-ustar" => Ok(CliFormat::TarGzipUstar),
+        "tar-gzip-ustar-v2" => Ok(CliFormat::TarGzipUstarV2),
         "tar-pax" => Ok(CliFormat::TarPax),
+        "tar-pax-v2" => Ok(CliFormat::TarPaxV2),
         "tar-gnu-longname" => Ok(CliFormat::TarGnuLongName),
+        "tar-gnu-longname-v2" => Ok(CliFormat::TarGnuLongNameV2),
         "tar-gzip-pax" => Ok(CliFormat::TarGzipPax),
+        "tar-gzip-pax-v2" => Ok(CliFormat::TarGzipPaxV2),
         "tar-gzip-gnu-longname" => Ok(CliFormat::TarGzipGnuLongName),
+        "tar-gzip-gnu-longname-v2" => Ok(CliFormat::TarGzipGnuLongNameV2),
         "tar-zstd-ustar" => Ok(CliFormat::TarZstdUstar),
         "tar-xz-ustar" => Ok(CliFormat::TarXzUstar),
         "tar-bzip2-ustar" => Ok(CliFormat::TarBzip2Ustar),
@@ -261,7 +278,7 @@ fn unknown_format_message(raw: &str) -> String {
         || raw.contains("tar.gz");
     if gzip_tar {
         format!(
-            "{raw} is not a sealr format. See formats: sealr --help. gzip TAR formats: tar-gzip-ustar, tar-gzip-pax, tar-gzip-gnu-longname"
+            "{raw} is not a sealr format. See formats: sealr --help. gzip TAR formats: tar-gzip-ustar, tar-gzip-ustar-v2, tar-gzip-pax, tar-gzip-pax-v2, tar-gzip-gnu-longname, tar-gzip-gnu-longname-v2"
         )
     } else {
         format!("{raw} is not a sealr format. See formats: sealr --help")
@@ -335,10 +352,21 @@ fn main() -> ExitCode {
             ApplyOptions::new()
                 .with_tar_interpretation_profile(TarInterpretationProfile::UstarPortableV1),
         ),
+        CliFormat::TarUstarV2 => (
+            Policy::default_v2(),
+            ApplyOptions::new()
+                .with_tar_interpretation_profile(TarInterpretationProfile::UstarPortableV2),
+        ),
         CliFormat::TarGzipUstar => (
             Policy::default_v4(),
             ApplyOptions::new().with_tar_gzip_interpretation_profile(
                 TarGzipInterpretationProfile::UstarPortableV1,
+            ),
+        ),
+        CliFormat::TarGzipUstarV2 => (
+            Policy::default_v4(),
+            ApplyOptions::new().with_tar_gzip_interpretation_profile(
+                TarGzipInterpretationProfile::UstarPortableV2,
             ),
         ),
         CliFormat::TarPax => (
@@ -346,10 +374,21 @@ fn main() -> ExitCode {
             ApplyOptions::new()
                 .with_tar_pax_interpretation_profile(TarPaxInterpretationProfile::PortableV1),
         ),
+        CliFormat::TarPaxV2 => (
+            Policy::default_v5(),
+            ApplyOptions::new()
+                .with_tar_pax_interpretation_profile(TarPaxInterpretationProfile::PortableV2),
+        ),
         CliFormat::TarGnuLongName => (
             Policy::default_v6(),
             ApplyOptions::new().with_tar_gnu_longname_interpretation_profile(
                 TarGnuLongNameInterpretationProfile::PortableV1,
+            ),
+        ),
+        CliFormat::TarGnuLongNameV2 => (
+            Policy::default_v6(),
+            ApplyOptions::new().with_tar_gnu_longname_interpretation_profile(
+                TarGnuLongNameInterpretationProfile::PortableV2,
             ),
         ),
         CliFormat::TarGzipPax => (
@@ -357,10 +396,21 @@ fn main() -> ExitCode {
             ApplyOptions::new()
                 .with_tar_gzip_interpretation_profile(TarGzipInterpretationProfile::PaxPortableV1),
         ),
+        CliFormat::TarGzipPaxV2 => (
+            Policy::default_v7(),
+            ApplyOptions::new()
+                .with_tar_gzip_interpretation_profile(TarGzipInterpretationProfile::PaxPortableV2),
+        ),
         CliFormat::TarGzipGnuLongName => (
             Policy::default_v7(),
             ApplyOptions::new().with_tar_gzip_interpretation_profile(
                 TarGzipInterpretationProfile::GnuLongNamePortableV1,
+            ),
+        ),
+        CliFormat::TarGzipGnuLongNameV2 => (
+            Policy::default_v7(),
+            ApplyOptions::new().with_tar_gzip_interpretation_profile(
+                TarGzipInterpretationProfile::GnuLongNamePortableV2,
             ),
         ),
         CliFormat::TarZstdUstar => (

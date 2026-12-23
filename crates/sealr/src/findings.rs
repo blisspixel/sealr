@@ -295,6 +295,10 @@ pub(crate) fn checksum_field_detail(field: &[u8]) -> &'static str {
     }
 }
 
+pub(crate) fn checksum_field_detail_v2() -> &'static str {
+    "checksum field must be six octal digits followed by NUL and space, or leading-zero seven octal digits followed by NUL or space"
+}
+
 /// Name the common refused typeflags. `x` and `g` carry an empty format list
 /// so the caller can add the sibling `--format` for the wrapper already selected.
 pub(crate) fn unsupported_typeflag_finding(header: &[u8], typeflag: u8) -> Finding {
@@ -319,6 +323,14 @@ pub(crate) fn unsupported_typeflag_finding(header: &[u8], typeflag: u8) -> Findi
 }
 
 pub(crate) fn pax_keyword_refusal(keyword: &[u8]) -> Finding {
+    pax_keyword_refusal_with_scope(keyword, "path/size")
+}
+
+pub(crate) fn pax_keyword_refusal_v2(keyword: &[u8]) -> Finding {
+    pax_keyword_refusal_with_scope(keyword, "path/size/mtime")
+}
+
+fn pax_keyword_refusal_with_scope(keyword: &[u8], scope: &str) -> Finding {
     let shown = std::str::from_utf8(keyword).ok().filter(|text| {
         !text.is_empty()
             && text
@@ -327,9 +339,9 @@ pub(crate) fn pax_keyword_refusal(keyword: &[u8]) -> Finding {
     });
     let detail = match shown {
         Some(keyword) => {
-            format!("pax keyword {keyword} is outside the closed path/size profile")
+            format!("pax keyword {keyword} is outside the closed {scope} profile")
         }
-        None => "pax keyword is outside the closed path/size profile".to_owned(),
+        None => format!("pax keyword is outside the closed {scope} profile"),
     };
     Finding::error(FindingCode::TarFeatureUnsupported, detail)
 }

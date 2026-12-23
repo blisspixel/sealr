@@ -6,12 +6,11 @@
 //! sparse, PAX, base-256, special-file, concatenation, and recovery behavior
 //! fail closed.
 
-use crate::findings::{
-    Finding, FindingCode, checksum_field_detail, label_header_member, unsupported_typeflag_finding,
-};
+use crate::findings::{Finding, FindingCode, label_header_member, unsupported_typeflag_finding};
 use crate::ir::ByteRange;
 use crate::policy::hex_sha256;
 use crate::snapshot::SourceSnapshot;
+use crate::tar::{TarChecksumRule, parse_tar_checksum};
 
 const BLOCK_LEN: u64 = 512;
 const BLOCK_LEN_USIZE: usize = 512;
@@ -100,6 +99,33 @@ pub(crate) fn parse_gnu_longname_portable_v1(
     max_files: u64,
     max_metadata_bytes: u64,
 ) -> Result<GnuLongNameArchive, Finding> {
+    parse_gnu_longname(
+        snapshot,
+        max_files,
+        max_metadata_bytes,
+        TarChecksumRule::CanonicalSixOctalNulSpace,
+    )
+}
+
+pub(crate) fn parse_gnu_longname_portable_v2(
+    snapshot: &SourceSnapshot<'_>,
+    max_files: u64,
+    max_metadata_bytes: u64,
+) -> Result<GnuLongNameArchive, Finding> {
+    parse_gnu_longname(
+        snapshot,
+        max_files,
+        max_metadata_bytes,
+        TarChecksumRule::LeadingZeroSevenOctalAlias,
+    )
+}
+
+fn parse_gnu_longname(
+    snapshot: &SourceSnapshot<'_>,
+    max_files: u64,
+    max_metadata_bytes: u64,
+    checksum_rule: TarChecksumRule,
+) -> Result<GnuLongNameArchive, Finding> {
     let source_len = snapshot.len();
     if source_len < BLOCK_LEN * 2 || !source_len.is_multiple_of(BLOCK_LEN) {
         return Err(Finding::error(
@@ -172,7 +198,7 @@ pub(crate) fn parse_gnu_longname_portable_v1(
             });
         }
 
-        let header = parse_header(&header_bytes, offset)?;
+        let header = parse_header(&header_bytes, offset, checksum_rule)?;
         match header.kind {
             HeaderKind::LongName => {
                 if pending.is_some() {
@@ -396,14 +422,18 @@ fn validate_effective_path(path: &[u8]) -> Result<(), Finding> {
     Ok(())
 }
 
-fn parse_header(header: &[u8; BLOCK_LEN_USIZE], offset: u64) -> Result<ParsedHeader, Finding> {
+fn parse_header(
+    header: &[u8; BLOCK_LEN_USIZE],
+    offset: u64,
+    checksum_rule: TarChecksumRule,
+) -> Result<ParsedHeader, Finding> {
     if &header[257..265] != b"ustar  \0" {
         return Err(Finding::error(
             FindingCode::TarDialect,
             "header is not exact old-GNU magic and version",
         ));
     }
-    let stored_checksum = parse_checksum(&header[148..156])
+    let stored_checksum = parse_tar_checksum(&header[148..156], checksum_rule)
         .map_err(|finding| label_header_member(finding, header))?;
     let actual_checksum = header
         .iter()
@@ -523,22 +553,6 @@ fn parse_device_number(field: &[u8], label: &str) -> Result<u64, Finding> {
     } else {
         parse_octal(field, label)
     }
-}
-
-fn parse_checksum(field: &[u8]) -> Result<u32, Finding> {
-    if field.len() != 8
-        || !field[..6].iter().all(|byte| matches!(byte, b'0'..=b'7'))
-        || field[6] != 0
-        || field[7] != b' '
-    {
-        return Err(Finding::error(
-            FindingCode::TarChecksum,
-            checksum_field_detail(field),
-        ));
-    }
-    let value = parse_octal_digits(&field[..6], "checksum")?;
-    u32::try_from(value)
-        .map_err(|_| Finding::error(FindingCode::TarChecksum, "header checksum does not fit u32"))
 }
 
 fn parse_octal(field: &[u8], label: &str) -> Result<u64, Finding> {
@@ -1156,5 +1170,56 @@ mod tests {
                 "truncation at {end}"
             );
         }
+    }
+
+    fn fix_seven_digit_checksum(header: &mut [u8; 512], lead: char, trailing: u8) {
+        header[148..156].fill(b' ');
+        let checksum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
+        let encoded = format!("{lead}{checksum:06o}");
+        header[148..155].copy_from_slice(&encoded.as_bytes()[..7]);
+        header[155] = trailing;
+    }
+
+    #[test]
+    fn v2_accepts_leading_zero_seven_digit_checksums_on_carriers_and_members() {
+        let path = format!("{}.txt", "g".repeat(110));
+        let mut carrier_payload = path.as_bytes().to_vec();
+        carrier_payload.push(0);
+
+        let mut carrier = header(b"././@LongLink", carrier_payload.len() as u64, b'L');
+        fix_seven_digit_checksum(&mut carrier, '0', 0);
+        let mut member = header(&path.as_bytes()[..100], 4, b'0');
+        fix_seven_digit_checksum(&mut member, '0', b' ');
+
+        let mut bytes = Vec::new();
+        append_record(&mut bytes, carrier, &carrier_payload);
+        append_record(&mut bytes, member, b"mars");
+        let bytes = finish(bytes);
+
+        let snapshot = SourceSnapshot::borrowed(None, &bytes);
+        assert_eq!(
+            parse_gnu_longname_portable_v1(&snapshot, 10, bytes.len() as u64)
+                .unwrap_err()
+                .code,
+            FindingCode::TarChecksum
+        );
+        let archive = parse_gnu_longname_portable_v2(&snapshot, 10, bytes.len() as u64).unwrap();
+        assert_eq!(archive.members.len(), 1);
+        assert_eq!(archive.members[0].name, path);
+
+        let mut nonzero = bytes;
+        let mut bad_member = header(&path.as_bytes()[..100], 4, b'0');
+        fix_seven_digit_checksum(&mut bad_member, '1', 0);
+        nonzero[1024..1536].copy_from_slice(&bad_member);
+        assert_eq!(
+            parse_gnu_longname_portable_v2(
+                &SourceSnapshot::borrowed(None, &nonzero),
+                10,
+                nonzero.len() as u64
+            )
+            .unwrap_err()
+            .code,
+            FindingCode::TarChecksum
+        );
     }
 }

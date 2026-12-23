@@ -7,25 +7,53 @@
 //! are therefore retained as bytes without applying destination-path rules.
 
 use crate::findings::{
-    Finding, FindingCode, checksum_field_detail, label_header_member, pax_keyword_refusal,
+    Finding, FindingCode, label_header_member, pax_keyword_refusal, pax_keyword_refusal_v2,
     unsupported_typeflag_finding,
 };
 use crate::ir::{ByteRange, PaxExtensionKind, PaxKeyword, PaxValueSource};
 use crate::policy::hex_sha256;
 use crate::snapshot::SourceSnapshot;
+use crate::tar::{TarChecksumRule, parse_tar_checksum};
 
 const BLOCK_LEN: u64 = 512;
 const BLOCK_LEN_USIZE: usize = 512;
 const MAX_EXTENSION_BYTES: u64 = 64 * 1024;
 const MAX_EXTENSIONS: u64 = 1024;
+const MAX_EXTENSIONS_V2: u64 = 16_384;
 const MAX_EFFECTIVE_PATH_BYTES: usize = 8191;
+const MAX_MTIME_BYTES: usize = 32;
 const MAX_RECORD_LENGTH_DIGITS: usize = 20;
 const MAX_KEYWORD_BYTES: usize = 16;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct PaxGrammar {
+    checksum_rule: TarChecksumRule,
+    allow_mtime: bool,
+    max_extensions: u64,
+    max_records_per_extension: usize,
+}
+
+impl PaxGrammar {
+    const V1: Self = Self {
+        checksum_rule: TarChecksumRule::CanonicalSixOctalNulSpace,
+        allow_mtime: false,
+        max_extensions: MAX_EXTENSIONS,
+        max_records_per_extension: 2,
+    };
+
+    const V2: Self = Self {
+        checksum_rule: TarChecksumRule::LeadingZeroSevenOctalAlias,
+        allow_mtime: true,
+        max_extensions: MAX_EXTENSIONS_V2,
+        max_records_per_extension: 3,
+    };
+}
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum PaxRecordValue {
     Path(String),
     Size(u64),
+    Mtime(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -126,10 +154,10 @@ impl OverrideState {
     fn from_records(records: &[PaxRecord], extension_index: usize) -> Self {
         let mut state = Self::default();
         let extension_index =
-            u32::try_from(extension_index).expect("1024-extension profile cap fits u32");
+            u32::try_from(extension_index).expect("extension profile cap fits u32");
         for (record_index, record) in records.iter().enumerate() {
             let record_index =
-                u32::try_from(record_index).expect("two-record profile cap fits u32");
+                u32::try_from(record_index).expect("per-extension record cap fits u32");
             match &record.value {
                 PaxRecordValue::Path(path) => {
                     state.path = Some(StateValue {
@@ -145,6 +173,7 @@ impl OverrideState {
                         record_index,
                     });
                 }
+                PaxRecordValue::Mtime(_) => {}
             }
         }
         state
@@ -164,6 +193,23 @@ pub(crate) fn parse_pax_portable_v1(
     snapshot: &SourceSnapshot<'_>,
     max_files: u64,
     max_metadata_bytes: u64,
+) -> Result<PaxArchive, Finding> {
+    parse_pax(snapshot, max_files, max_metadata_bytes, PaxGrammar::V1)
+}
+
+pub(crate) fn parse_pax_portable_v2(
+    snapshot: &SourceSnapshot<'_>,
+    max_files: u64,
+    max_metadata_bytes: u64,
+) -> Result<PaxArchive, Finding> {
+    parse_pax(snapshot, max_files, max_metadata_bytes, PaxGrammar::V2)
+}
+
+fn parse_pax(
+    snapshot: &SourceSnapshot<'_>,
+    max_files: u64,
+    max_metadata_bytes: u64,
+    grammar: PaxGrammar,
 ) -> Result<PaxArchive, Finding> {
     let source_len = snapshot.len();
     if source_len < BLOCK_LEN * 2 || !source_len.is_multiple_of(BLOCK_LEN) {
@@ -239,7 +285,7 @@ pub(crate) fn parse_pax_portable_v1(
             });
         }
 
-        let header = parse_header(&header_bytes, offset)?;
+        let header = parse_header(&header_bytes, offset, grammar.checksum_rule)?;
         match header.kind {
             HeaderKind::GlobalExtension | HeaderKind::LocalExtension => {
                 if pending_local.is_some() {
@@ -257,10 +303,13 @@ pub(crate) fn parse_pax_portable_v1(
                         ),
                     ));
                 }
-                if extensions.len() as u64 >= MAX_EXTENSIONS {
+                if extensions.len() as u64 >= grammar.max_extensions {
                     return Err(Finding::error(
                         FindingCode::QuotaMetadata,
-                        format!("pax archive contains more than {MAX_EXTENSIONS} extensions"),
+                        format!(
+                            "pax archive contains more than {} extensions",
+                            grammar.max_extensions
+                        ),
                     ));
                 }
 
@@ -295,7 +344,7 @@ pub(crate) fn parse_pax_portable_v1(
                 })?;
                 payload.resize(payload_len, 0);
                 snapshot.read_exact_at(payload_offset, &mut payload)?;
-                let records = parse_records(&payload, payload_offset)?;
+                let records = parse_records(&payload, payload_offset, grammar)?;
                 let padding_len = padded_size - header.size;
                 ensure_zero_range(snapshot, payload_end, padding_len, "pax extension padding")?;
 
@@ -464,14 +513,24 @@ fn resolve_size(
     }
 }
 
-fn parse_records(payload: &[u8], payload_offset: u64) -> Result<Vec<PaxRecord>, Finding> {
+fn parse_records(
+    payload: &[u8],
+    payload_offset: u64,
+    grammar: PaxGrammar,
+) -> Result<Vec<PaxRecord>, Finding> {
     let mut records = Vec::new();
     let mut cursor = 0_usize;
     let mut saw_path = false;
     let mut saw_size = false;
+    let mut saw_mtime = false;
     while cursor < payload.len() {
-        if records.len() == 2 {
-            return Err(pax_syntax("pax extension contains more than two records"));
+        if records.len() == grammar.max_records_per_extension {
+            let detail = if grammar.max_records_per_extension == 2 {
+                "pax extension contains more than two records"
+            } else {
+                "pax extension contains more than three records"
+            };
+            return Err(pax_syntax(detail));
         }
         let length_start = cursor;
         while cursor < payload.len() && payload[cursor].is_ascii_digit() {
@@ -553,7 +612,21 @@ fn parse_records(payload: &[u8], payload_offset: u64) -> Result<Vec<PaxRecord>, 
                     PaxRecordValue::Size(parse_decimal(value_bytes, "pax size")?),
                 )
             }
-            _ => return Err(pax_keyword_refusal(keyword_bytes)),
+            b"mtime" if grammar.allow_mtime => {
+                if saw_mtime {
+                    return Err(pax_syntax("pax extension repeats the mtime keyword"));
+                }
+                saw_mtime = true;
+                let mtime = parse_mtime_value(value_bytes)?;
+                (PaxKeyword::Mtime, PaxRecordValue::Mtime(mtime))
+            }
+            _ => {
+                return Err(if grammar.allow_mtime {
+                    pax_keyword_refusal_v2(keyword_bytes)
+                } else {
+                    pax_keyword_refusal(keyword_bytes)
+                });
+            }
         };
         let relative_offset = u64::try_from(length_start)
             .map_err(|_| pax_syntax("pax record offset does not fit u64"))?;
@@ -580,9 +653,46 @@ fn parse_records(payload: &[u8], payload_offset: u64) -> Result<Vec<PaxRecord>, 
         cursor = record_end;
     }
     if records.is_empty() {
-        return Err(pax_syntax("pax extension must contain one or two records"));
+        let detail = if grammar.max_records_per_extension == 2 {
+            "pax extension must contain one or two records"
+        } else {
+            "pax extension must contain one to three records"
+        };
+        return Err(pax_syntax(detail));
     }
     Ok(records)
+}
+
+pub(crate) fn parse_mtime_value(value: &[u8]) -> Result<String, Finding> {
+    if value.is_empty() || value.len() > MAX_MTIME_BYTES {
+        return Err(pax_syntax("pax mtime value must be 1 to 32 ASCII bytes"));
+    }
+    let valid = match value.iter().position(|byte| *byte == b'.') {
+        Some(dot) => {
+            let whole = &value[..dot];
+            let frac = &value[dot + 1..];
+            !whole.is_empty()
+                && !frac.is_empty()
+                && whole.iter().all(u8::is_ascii_digit)
+                && frac.iter().all(u8::is_ascii_digit)
+        }
+        None => value.iter().all(u8::is_ascii_digit),
+    };
+    if !valid {
+        return Err(pax_syntax(
+            "pax mtime must be ASCII digits with optional single fractional dot",
+        ));
+    }
+    let text = std::str::from_utf8(value).expect("ASCII decimal mtime is valid UTF-8");
+    let mut owned = String::new();
+    owned.try_reserve_exact(value.len()).map_err(|_| {
+        Finding::error(
+            FindingCode::QuotaOverflow,
+            "could not allocate the bounded pax mtime value",
+        )
+    })?;
+    owned.push_str(text);
+    Ok(owned)
 }
 
 fn validate_effective_path(path: &str) -> Result<(), Finding> {
@@ -645,14 +755,18 @@ fn copy_value_bytes(value: &[u8]) -> Result<Vec<u8>, Finding> {
     Ok(copy)
 }
 
-fn parse_header(header: &[u8; BLOCK_LEN_USIZE], offset: u64) -> Result<ParsedHeader, Finding> {
+fn parse_header(
+    header: &[u8; BLOCK_LEN_USIZE],
+    offset: u64,
+    checksum_rule: TarChecksumRule,
+) -> Result<ParsedHeader, Finding> {
     if &header[257..263] != b"ustar\0" || &header[263..265] != b"00" {
         return Err(Finding::error(
             FindingCode::TarDialect,
             "header is not exact POSIX ustar magic and version",
         ));
     }
-    let stored_checksum = parse_checksum(&header[148..156])
+    let stored_checksum = parse_tar_checksum(&header[148..156], checksum_rule)
         .map_err(|finding| label_header_member(finding, header))?;
     let actual_checksum = header
         .iter()
@@ -769,22 +883,6 @@ fn is_known_unsupported_typeflag(typeflag: u8) -> bool {
         typeflag,
         b'1' | b'2' | b'3' | b'4' | b'6' | b'7' | b'L' | b'K' | b'S' | b'D' | b'M' | b'N' | b'V'
     )
-}
-
-fn parse_checksum(field: &[u8]) -> Result<u32, Finding> {
-    if field.len() != 8
-        || !field[..6].iter().all(|byte| matches!(byte, b'0'..=b'7'))
-        || field[6] != 0
-        || field[7] != b' '
-    {
-        return Err(Finding::error(
-            FindingCode::TarChecksum,
-            checksum_field_detail(field),
-        ));
-    }
-    let value = parse_octal_digits(&field[..6], "checksum")?;
-    u32::try_from(value)
-        .map_err(|_| Finding::error(FindingCode::TarChecksum, "header checksum does not fit u32"))
 }
 
 fn parse_device_number(field: &[u8], label: &str) -> Result<u64, Finding> {
@@ -1455,5 +1553,125 @@ mod tests {
                 "truncation at {end}"
             );
         }
+    }
+
+    fn fix_seven_digit_checksum(header: &mut [u8; 512], lead: char, trailing: u8) {
+        header[148..156].fill(b' ');
+        let checksum: u32 = header.iter().map(|byte| u32::from(*byte)).sum();
+        let encoded = format!("{lead}{checksum:06o}");
+        header[148..155].copy_from_slice(&encoded.as_bytes()[..7]);
+        header[155] = trailing;
+    }
+
+    #[test]
+    fn v2_admits_mtime_three_records_and_seven_digit_checksums_while_v1_rejects() {
+        let valid_v2 = one_local(
+            &[
+                record("mtime", "1796673320.5171034"),
+                record("path", "pkg/mod.py"),
+                record("size", "4"),
+            ],
+            b"mars",
+        );
+        let snap_v2 = SourceSnapshot::borrowed(None, &valid_v2);
+        let v1_err = parse_pax_portable_v1(&snap_v2, 10, valid_v2.len() as u64).unwrap_err();
+        assert_eq!(v1_err.code, FindingCode::TarFeatureUnsupported);
+
+        let parsed = parse_pax_portable_v2(&snap_v2, 10, valid_v2.len() as u64).unwrap();
+        assert_eq!(parsed.members.len(), 1);
+        assert_eq!(parsed.members[0].name, "pkg/mod.py");
+        assert_eq!(parsed.members[0].size, 4);
+        assert_eq!(parsed.extensions[0].records.len(), 3);
+        assert_eq!(parsed.extensions[0].records[0].keyword, PaxKeyword::Mtime);
+        assert_eq!(
+            parsed.extensions[0].records[0].raw_value_bytes,
+            b"1796673320.5171034"
+        );
+
+        let mut seven_digit = valid_v2.clone();
+        fix_seven_digit_checksum((&mut seven_digit[..512]).try_into().unwrap(), '0', 0);
+        fix_seven_digit_checksum(
+            (&mut seven_digit[1024..1536]).try_into().unwrap(),
+            '0',
+            b' ',
+        );
+        let snap_seven = SourceSnapshot::borrowed(None, &seven_digit);
+        assert_eq!(
+            parse_pax_portable_v1(&snap_seven, 10, seven_digit.len() as u64)
+                .unwrap_err()
+                .code,
+            FindingCode::TarChecksum
+        );
+        assert!(parse_pax_portable_v2(&snap_seven, 10, seven_digit.len() as u64).is_ok());
+
+        for disallowed in [
+            "atime",
+            "ctime",
+            "uname",
+            "gname",
+            "uid",
+            "gid",
+            "linkpath",
+            "charset",
+            "SCHILY.xattr.a",
+        ] {
+            let bytes = one_local(&[record(disallowed, "val")], b"");
+            let err = parse_pax_portable_v2(
+                &SourceSnapshot::borrowed(None, &bytes),
+                10,
+                bytes.len() as u64,
+            )
+            .unwrap_err();
+            assert_eq!(
+                err.code,
+                FindingCode::TarFeatureUnsupported,
+                "keyword {disallowed}"
+            );
+        }
+        let long_kw = one_local(&[record("SCHILY.xattr.user.foo", "val")], b"");
+        assert_eq!(
+            parse_pax_portable_v2(
+                &SourceSnapshot::borrowed(None, &long_kw),
+                10,
+                long_kw.len() as u64
+            )
+            .unwrap_err()
+            .code,
+            FindingCode::TarPaxRecord
+        );
+
+        for bad_mtime in ["", ".5", "5.", "-1", "+1", "1.2.3", "12abc"] {
+            let bytes = one_local(&[record("mtime", bad_mtime)], b"");
+            let err = parse_pax_portable_v2(
+                &SourceSnapshot::borrowed(None, &bytes),
+                10,
+                bytes.len() as u64,
+            )
+            .unwrap_err();
+            assert_eq!(err.code, FindingCode::TarPaxRecord, "mtime '{bad_mtime}'");
+        }
+        let too_long = "1".repeat(33);
+        let long_bytes = one_local(&[record("mtime", &too_long)], b"");
+        assert_eq!(
+            parse_pax_portable_v2(
+                &SourceSnapshot::borrowed(None, &long_bytes),
+                10,
+                long_bytes.len() as u64
+            )
+            .unwrap_err()
+            .code,
+            FindingCode::TarPaxRecord
+        );
+        let dup_bytes = one_local(&[record("mtime", "1"), record("mtime", "2")], b"");
+        assert_eq!(
+            parse_pax_portable_v2(
+                &SourceSnapshot::borrowed(None, &dup_bytes),
+                10,
+                dup_bytes.len() as u64
+            )
+            .unwrap_err()
+            .code,
+            FindingCode::TarPaxRecord
+        );
     }
 }

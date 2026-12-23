@@ -48,6 +48,7 @@ Start with the [getting started guide](getting-started.md) and [illustrated CLI 
 | [Restricted GNU long-name profile v1](profiles/tar-gnu-longname-portable-v1.md) | Explicit policy-v6 `L`-carrier-only old-GNU language, provenance, and `sealrTreeV6` contract |
 | [Gzip-wrapped restricted PAX profile v1](profiles/tar-gzip-pax-portable-v1.md) | Explicit policy-v7 composition of the frozen wrapper and PAX languages with `sealrTreeV7` |
 | [Gzip-wrapped GNU long-name profile v1](profiles/tar-gzip-gnu-longname-portable-v1.md) | Explicit policy-v7 composition of the frozen wrapper and GNU languages with `sealrTreeV8` |
+| [TAR v2 compatibility profiles](profiles/tar-v2-profiles.md) | Leading-zero 7-digit TAR checksums, recorded-only PAX `mtime`, and `sealrTreeV13`/`sealrTreeV14` |
 | [Zstd-wrapped portable ustar profile v1](profiles/tar-zstd-ustar-portable-v1.md) | Explicit policy-v8 first promoted codec adapter with the ruzstd Gate B review and `sealrTreeV9` |
 | [Xz-wrapped portable ustar profile v1](profiles/tar-xz-ustar-portable-v1.md) | Explicit policy-v9 second promoted codec adapter with the lzma-rust2 Gate B review and `sealrTreeV10` |
 | [Bzip2-wrapped portable ustar profile v1](profiles/tar-bzip2-ustar-portable-v1.md) | Explicit policy-v10 third promoted codec adapter with the bzip2/libbz2-rs-sys Gate B review and `sealrTreeV11` |

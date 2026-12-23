@@ -1058,7 +1058,8 @@ fn apply_tar_gzip_with_options(
         .checked_sub(wrapper_metadata)
         .expect("gzip decoder already enforced the wrapper metadata cap");
     match profile {
-        TarGzipInterpretationProfile::UstarPortableV1 => plan_tar_domains(
+        TarGzipInterpretationProfile::UstarPortableV1
+        | TarGzipInterpretationProfile::UstarPortableV2 => plan_tar_domains(
             req,
             options,
             snapshots,
@@ -1071,7 +1072,8 @@ fn apply_tar_gzip_with_options(
             identities_base,
             initial_materialization,
         ),
-        TarGzipInterpretationProfile::PaxPortableV1 => plan_tar_pax(
+        TarGzipInterpretationProfile::PaxPortableV1
+        | TarGzipInterpretationProfile::PaxPortableV2 => plan_tar_pax(
             req,
             options,
             snapshots,
@@ -1084,7 +1086,8 @@ fn apply_tar_gzip_with_options(
             identities_base,
             initial_materialization,
         ),
-        TarGzipInterpretationProfile::GnuLongNamePortableV1 => plan_tar_gnu_longname(
+        TarGzipInterpretationProfile::GnuLongNamePortableV1
+        | TarGzipInterpretationProfile::GnuLongNamePortableV2 => plan_tar_gnu_longname(
             req,
             options,
             snapshots,
@@ -2210,6 +2213,7 @@ fn derived_numerator(
     decoded_len: u64,
     covering: Option<&TarArchiveCovering>,
     tar_snapshot: &SourceSnapshot<'_>,
+    checksum_rule: tar::TarChecksumRule,
 ) -> u64 {
     if let Some(covering) = covering {
         return derived_tar_ratio_numerator(
@@ -2220,7 +2224,7 @@ fn derived_numerator(
             covering.trailing_zeros.len,
         );
     }
-    if let Some(ratio) = tar::verified_ratio_covering(tar_snapshot) {
+    if let Some(ratio) = tar::verified_ratio_covering_with_rule(tar_snapshot, checksum_rule) {
         return derived_tar_ratio_numerator(
             decoded_len,
             ratio.terminator.offset,
@@ -2232,11 +2236,16 @@ fn derived_numerator(
     decoded_len
 }
 
+struct DerivedRatioSource<'a> {
+    covering: Option<&'a TarArchiveCovering>,
+    tar_snapshot: &'a SourceSnapshot<'a>,
+    checksum_rule: tar::TarChecksumRule,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn derived_ratio_stop(
     charge: Result<Option<DerivedTarCharge>, Finding>,
-    covering: Option<&TarArchiveCovering>,
-    tar_snapshot: &SourceSnapshot<'_>,
+    ratio_source: DerivedRatioSource<'_>,
     max_ratio: Option<u64>,
     snapshots: &SnapshotSet<'_>,
     magic: &'static str,
@@ -2261,7 +2270,12 @@ fn derived_ratio_stop(
         }
     };
     let max_ratio = max_ratio?;
-    let numerator = derived_numerator(charge.decoded_len, covering, tar_snapshot);
+    let numerator = derived_numerator(
+        charge.decoded_len,
+        ratio_source.covering,
+        ratio_source.tar_snapshot,
+        ratio_source.checksum_rule,
+    );
     if !ratio_exceeds(numerator, charge.compressed_len, max_ratio) {
         return None;
     }
@@ -2530,17 +2544,31 @@ fn plan_tar_domains(
         TarPlanProfile::Raw(_) if recognized_tar => magic,
         TarPlanProfile::Raw(_) => "unknown",
     };
-    let parsed = match tar::parse_ustar_portable_v1(
-        tar_snapshot,
-        controls.budget.max_files,
-        tar_metadata_budget,
-    ) {
+    let use_v2 = matches!(
+        &profile,
+        TarPlanProfile::Raw(TarInterpretationProfile::UstarPortableV2)
+            | TarPlanProfile::Gzip(TarGzipInterpretationProfile::UstarPortableV2, _)
+    );
+    let checksum_rule = if use_v2 {
+        tar::TarChecksumRule::LeadingZeroSevenOctalAlias
+    } else {
+        tar::TarChecksumRule::CanonicalSixOctalNulSpace
+    };
+    let parsed_result = if use_v2 {
+        tar::parse_ustar_portable_v2(tar_snapshot, controls.budget.max_files, tar_metadata_budget)
+    } else {
+        tar::parse_ustar_portable_v1(tar_snapshot, controls.budget.max_files, tar_metadata_budget)
+    };
+    let parsed = match parsed_result {
         Ok(parsed) => parsed,
         Err(mut finding) => {
             if let Some(outcome) = derived_ratio_stop(
                 ustar_derived_charge(&profile, snapshots.original().len()),
-                None,
-                tar_snapshot,
+                DerivedRatioSource {
+                    covering: None,
+                    tar_snapshot,
+                    checksum_rule,
+                },
                 controls.budget.max_ratio,
                 &snapshots,
                 magic,
@@ -2575,8 +2603,11 @@ fn plan_tar_domains(
     };
     if let Some(outcome) = derived_ratio_stop(
         ustar_derived_charge(&profile, snapshots.original().len()),
-        Some(&covering),
-        tar_snapshot,
+        DerivedRatioSource {
+            covering: Some(&covering),
+            tar_snapshot,
+            checksum_rule,
+        },
         budget.max_ratio,
         &snapshots,
         magic,
@@ -2779,17 +2810,31 @@ fn plan_tar_pax(
     } else {
         "unknown"
     };
-    let parsed = match tar_pax::parse_pax_portable_v1(
-        tar_snapshot,
-        controls.budget.max_files,
-        tar_metadata_budget,
-    ) {
+    let use_v2 = matches!(
+        &profile,
+        PaxPlanProfile::Raw(TarPaxInterpretationProfile::PortableV2)
+            | PaxPlanProfile::Gzip(TarGzipInterpretationProfile::PaxPortableV2, _)
+    );
+    let checksum_rule = if use_v2 {
+        tar::TarChecksumRule::LeadingZeroSevenOctalAlias
+    } else {
+        tar::TarChecksumRule::CanonicalSixOctalNulSpace
+    };
+    let parsed_result = if use_v2 {
+        tar_pax::parse_pax_portable_v2(tar_snapshot, controls.budget.max_files, tar_metadata_budget)
+    } else {
+        tar_pax::parse_pax_portable_v1(tar_snapshot, controls.budget.max_files, tar_metadata_budget)
+    };
+    let parsed = match parsed_result {
         Ok(parsed) => parsed,
         Err(mut finding) => {
             if let Some(outcome) = derived_ratio_stop(
                 Ok(pax_derived_charge(&profile)),
-                None,
-                tar_snapshot,
+                DerivedRatioSource {
+                    covering: None,
+                    tar_snapshot,
+                    checksum_rule,
+                },
                 controls.budget.max_ratio,
                 &snapshots,
                 magic,
@@ -2835,8 +2880,11 @@ fn plan_tar_pax(
     };
     if let Some(outcome) = derived_ratio_stop(
         Ok(pax_derived_charge(&profile)),
-        Some(&covering),
-        tar_snapshot,
+        DerivedRatioSource {
+            covering: Some(&covering),
+            tar_snapshot,
+            checksum_rule,
+        },
         controls.budget.max_ratio,
         &snapshots,
         magic,
@@ -2869,7 +2917,9 @@ fn plan_tar_pax(
                     keyword: record.keyword,
                     raw_value_bytes: record.raw_value_bytes,
                     parsed_size: match record.value {
-                        tar_pax::PaxRecordValue::Path(_) => None,
+                        tar_pax::PaxRecordValue::Path(_) | tar_pax::PaxRecordValue::Mtime(_) => {
+                            None
+                        }
                         tar_pax::PaxRecordValue::Size(size) => Some(size),
                     },
                 })
@@ -3099,17 +3149,39 @@ fn plan_tar_gnu_longname(
     } else {
         "unknown"
     };
-    let parsed = match tar_gnu::parse_gnu_longname_portable_v1(
-        tar_snapshot,
-        controls.budget.max_files,
-        tar_metadata_budget,
-    ) {
+    let use_v2 = matches!(
+        &profile,
+        GnuLongNamePlanProfile::Raw(TarGnuLongNameInterpretationProfile::PortableV2)
+            | GnuLongNamePlanProfile::Gzip(TarGzipInterpretationProfile::GnuLongNamePortableV2, _)
+    );
+    let checksum_rule = if use_v2 {
+        tar::TarChecksumRule::LeadingZeroSevenOctalAlias
+    } else {
+        tar::TarChecksumRule::CanonicalSixOctalNulSpace
+    };
+    let parsed_result = if use_v2 {
+        tar_gnu::parse_gnu_longname_portable_v2(
+            tar_snapshot,
+            controls.budget.max_files,
+            tar_metadata_budget,
+        )
+    } else {
+        tar_gnu::parse_gnu_longname_portable_v1(
+            tar_snapshot,
+            controls.budget.max_files,
+            tar_metadata_budget,
+        )
+    };
+    let parsed = match parsed_result {
         Ok(parsed) => parsed,
         Err(mut finding) => {
             if let Some(outcome) = derived_ratio_stop(
                 Ok(gnu_derived_charge(&profile)),
-                None,
-                tar_snapshot,
+                DerivedRatioSource {
+                    covering: None,
+                    tar_snapshot,
+                    checksum_rule,
+                },
                 controls.budget.max_ratio,
                 &snapshots,
                 magic,
@@ -3155,8 +3227,11 @@ fn plan_tar_gnu_longname(
     };
     if let Some(outcome) = derived_ratio_stop(
         Ok(gnu_derived_charge(&profile)),
-        Some(&covering),
-        tar_snapshot,
+        DerivedRatioSource {
+            covering: Some(&covering),
+            tar_snapshot,
+            checksum_rule,
+        },
         controls.budget.max_ratio,
         &snapshots,
         magic,

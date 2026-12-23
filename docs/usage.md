@@ -59,7 +59,7 @@ Restricted raw POSIX PAX is a separate Alpha.11 in-process preview under policy 
 cargo run --locked -p sealr-cli -- path/to/archive.tar --format tar-pax
 ```
 
-`--format tar-pax` accepts only `sealr.profile.tar.pax-portable.v1`: exact portable-ustar physical headers plus bounded local or global extensions containing only canonical `path` and `size` records. It is not automatic PAX detection or general TAR compatibility. Unknown keywords, links, sparse files, GNU records, base-256 numbers, mixed dialects, and recovery behavior fail closed.
+`--format tar-pax` accepts only `sealr.profile.tar.pax-portable.v1`: exact portable-ustar physical headers plus bounded local or global extensions containing only canonical `path` and `size` records. `--format tar-pax-v2` selects `sealr.profile.tar.pax-portable.v2`, adding unambiguous leading-zero 7-digit checksums and bounded `mtime` records (recorded as evidence, never applied to files) while raising header and record caps (`16,384` extensions, `3` records per extension). Neither is automatic PAX detection or general TAR compatibility. Unknown keywords, links, sparse files, GNU records, base-256 numbers, mixed dialects, and recovery behavior fail closed.
 
 Restricted raw old-GNU long-name TAR is a separate Alpha.12 in-process preview under policy v6:
 
@@ -186,7 +186,9 @@ establish the complete supervised boundary or the command exits unsuccessfully
 without invoking the in-process payload path. macOS and Windows return
 isolation unavailable if this option is selected.
 
-The authenticated worker currently carries semantic-record v2 ZIP32 plans only. Combining `--format tar-ustar`, `--format tar-gzip-ustar`, `--format tar-pax`, `--format tar-gnu-longname`, `--format tar-gzip-pax`, `--format tar-gzip-gnu-longname`, `--format tar-zstd-ustar`, `--format tar-xz-ustar`, `--format tar-bzip2-ustar`, `--format 7z-copy`, or `--format zip64` with `--worker-manifest` returns a typed isolation-unavailable supervision error and exits `1`; it refuses before source access, never creates a destination effect, and never falls back to in-process verification. Worker support waits for later semantic records that bind each format-specific evidence model.
+For ustar, PAX, and GNU long-name TAR (and their gzip compositions), adding `-v2` (`tar-ustar-v2`, `tar-pax-v2`, `tar-gnu-longname-v2`, `tar-gzip-ustar-v2`, `tar-gzip-pax-v2`, `tar-gzip-gnu-longname-v2`) selects the corresponding v2 profile with leading-zero 7-digit checksum compatibility (plus recorded-only `mtime` on PAX v2). See [TAR v2 compatibility profiles](profiles/tar-v2-profiles.md).
+
+The authenticated worker currently carries semantic-record v2 ZIP32 plans only. Combining `--format tar-ustar`, `--format tar-ustar-v2`, `--format tar-gzip-ustar`, `--format tar-gzip-ustar-v2`, `--format tar-pax`, `--format tar-pax-v2`, `--format tar-gnu-longname`, `--format tar-gnu-longname-v2`, `--format tar-gzip-pax`, `--format tar-gzip-pax-v2`, `--format tar-gzip-gnu-longname`, `--format tar-gzip-gnu-longname-v2`, `--format tar-zstd-ustar`, `--format tar-xz-ustar`, `--format tar-bzip2-ustar`, `--format 7z-copy`, or `--format zip64` with `--worker-manifest` returns a typed isolation-unavailable supervision error and exits `1`; it refuses before source access, never creates a destination effect, and never falls back to in-process verification. Worker support waits for later semantic records that bind each format-specific evidence model.
 
 ## Update
 

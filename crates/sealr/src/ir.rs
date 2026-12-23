@@ -29,12 +29,19 @@ pub const ZIP_PORTABLE_UTF8_V1: &str = "sealr.profile.zip.portable-utf8.v1";
 pub const ZIP_WHEEL_UTF8_V1: &str = "sealr.profile.zip.wheel-utf8.v1";
 pub const ZIP64_STRICT_ASCII_V1: &str = "sealr.profile.zip64.strict-ascii.v1";
 pub const TAR_USTAR_PORTABLE_V1: &str = "sealr.profile.tar.ustar-portable.v1";
+pub const TAR_USTAR_PORTABLE_V2: &str = "sealr.profile.tar.ustar-portable.v2";
 pub const TAR_GZIP_USTAR_PORTABLE_V1: &str = "sealr.profile.tar-gzip.ustar-portable.v1";
+pub const TAR_GZIP_USTAR_PORTABLE_V2: &str = "sealr.profile.tar-gzip.ustar-portable.v2";
 pub const TAR_PAX_PORTABLE_V1: &str = "sealr.profile.tar.pax-portable.v1";
+pub const TAR_PAX_PORTABLE_V2: &str = "sealr.profile.tar.pax-portable.v2";
 pub const TAR_GNU_LONGNAME_PORTABLE_V1: &str = "sealr.profile.tar.gnu-longname-portable.v1";
+pub const TAR_GNU_LONGNAME_PORTABLE_V2: &str = "sealr.profile.tar.gnu-longname-portable.v2";
 pub const TAR_GZIP_PAX_PORTABLE_V1: &str = "sealr.profile.tar-gzip.pax-portable.v1";
+pub const TAR_GZIP_PAX_PORTABLE_V2: &str = "sealr.profile.tar-gzip.pax-portable.v2";
 pub const TAR_GZIP_GNU_LONGNAME_PORTABLE_V1: &str =
     "sealr.profile.tar-gzip.gnu-longname-portable.v1";
+pub const TAR_GZIP_GNU_LONGNAME_PORTABLE_V2: &str =
+    "sealr.profile.tar-gzip.gnu-longname-portable.v2";
 pub const TAR_ZSTD_USTAR_PORTABLE_V1: &str = "sealr.profile.tar-zstd.ustar-portable.v1";
 pub const TAR_XZ_USTAR_PORTABLE_V1: &str = "sealr.profile.tar-xz.ustar-portable.v1";
 pub const TAR_BZIP2_USTAR_PORTABLE_V1: &str = "sealr.profile.tar-bzip2.ustar-portable.v1";
@@ -124,18 +131,23 @@ pub enum TarInterpretationProfile {
     /// special files, base-256 numbers, and concatenation are denied.
     #[default]
     UstarPortableV1,
+    /// Portable POSIX ustar v2 admitting canonical 6-octal checksums and
+    /// unambiguous leading-zero 7-octal header checksums (`0[0-7]{6}(\0| )`).
+    UstarPortableV2,
 }
 
 impl TarInterpretationProfile {
     pub const fn id(self) -> &'static str {
         match self {
             Self::UstarPortableV1 => TAR_USTAR_PORTABLE_V1,
+            Self::UstarPortableV2 => TAR_USTAR_PORTABLE_V2,
         }
     }
 
     pub fn digest(self) -> String {
         match self {
             Self::UstarPortableV1 => tar_ustar_portable_v1_digest(),
+            Self::UstarPortableV2 => tar_ustar_portable_v2_digest(),
         }
     }
 }
@@ -148,18 +160,23 @@ pub enum TarPaxInterpretationProfile {
     /// bounded `path` and `size` records in local or global PAX headers.
     #[default]
     PortableV1,
+    /// Portable POSIX PAX v2 adding leading-zero 7-octal header checksums
+    /// and bounded PAX `mtime` records recorded as never-applied evidence.
+    PortableV2,
 }
 
 impl TarPaxInterpretationProfile {
     pub const fn id(self) -> &'static str {
         match self {
             Self::PortableV1 => TAR_PAX_PORTABLE_V1,
+            Self::PortableV2 => TAR_PAX_PORTABLE_V2,
         }
     }
 
     pub fn digest(self) -> String {
         match self {
             Self::PortableV1 => tar_pax_portable_v1_digest(),
+            Self::PortableV2 => tar_pax_portable_v2_digest(),
         }
     }
 }
@@ -172,18 +189,23 @@ pub enum TarGnuLongNameInterpretationProfile {
     /// bounded pathname-only `L` carrier consumed by the following member.
     #[default]
     PortableV1,
+    /// Old-GNU long-name portable v2 admitting canonical 6-octal checksums and
+    /// unambiguous leading-zero 7-octal header checksums (`0[0-7]{6}(\0| )`).
+    PortableV2,
 }
 
 impl TarGnuLongNameInterpretationProfile {
     pub const fn id(self) -> &'static str {
         match self {
             Self::PortableV1 => TAR_GNU_LONGNAME_PORTABLE_V1,
+            Self::PortableV2 => TAR_GNU_LONGNAME_PORTABLE_V2,
         }
     }
 
     pub fn digest(self) -> String {
         match self {
             Self::PortableV1 => tar_gnu_longname_portable_v1_digest(),
+            Self::PortableV2 => tar_gnu_longname_portable_v2_digest(),
         }
     }
 }
@@ -196,44 +218,65 @@ pub enum TarGzipInterpretationProfile {
     /// portable POSIX ustar.
     #[default]
     UstarPortableV1,
+    /// Exactly one strict RFC 1952 member whose bounded output is portable
+    /// POSIX ustar v2 (`tar.ustar-portable.v2`).
+    UstarPortableV2,
     /// Exactly one strict RFC 1952 member whose bounded output is exact
     /// restricted POSIX PAX.
     PaxPortableV1,
+    /// Exactly one strict RFC 1952 member whose bounded output is portable
+    /// POSIX PAX v2 (`tar.pax-portable.v2`).
+    PaxPortableV2,
     /// Exactly one strict RFC 1952 member whose bounded output is exact
     /// restricted old-GNU long-name TAR.
     GnuLongNamePortableV1,
+    /// Exactly one strict RFC 1952 member whose bounded output is old-GNU
+    /// long-name v2 (`tar.gnu-longname-portable.v2`).
+    GnuLongNamePortableV2,
 }
 
 impl TarGzipInterpretationProfile {
     pub const fn id(self) -> &'static str {
         match self {
             Self::UstarPortableV1 => TAR_GZIP_USTAR_PORTABLE_V1,
+            Self::UstarPortableV2 => TAR_GZIP_USTAR_PORTABLE_V2,
             Self::PaxPortableV1 => TAR_GZIP_PAX_PORTABLE_V1,
+            Self::PaxPortableV2 => TAR_GZIP_PAX_PORTABLE_V2,
             Self::GnuLongNamePortableV1 => TAR_GZIP_GNU_LONGNAME_PORTABLE_V1,
+            Self::GnuLongNamePortableV2 => TAR_GZIP_GNU_LONGNAME_PORTABLE_V2,
         }
     }
 
     pub fn digest(self) -> String {
         match self {
             Self::UstarPortableV1 => tar_gzip_ustar_portable_v1_digest(),
+            Self::UstarPortableV2 => tar_gzip_ustar_portable_v2_digest(),
             Self::PaxPortableV1 => tar_gzip_pax_portable_v1_digest(),
+            Self::PaxPortableV2 => tar_gzip_pax_portable_v2_digest(),
             Self::GnuLongNamePortableV1 => tar_gzip_gnu_longname_portable_v1_digest(),
+            Self::GnuLongNamePortableV2 => tar_gzip_gnu_longname_portable_v2_digest(),
         }
     }
 
     pub const fn archive_format(self) -> ArchiveFormat {
         match self {
-            Self::UstarPortableV1 => ArchiveFormat::TarGzipUstar,
-            Self::PaxPortableV1 => ArchiveFormat::TarGzipPax,
-            Self::GnuLongNamePortableV1 => ArchiveFormat::TarGzipGnuLongName,
+            Self::UstarPortableV1 | Self::UstarPortableV2 => ArchiveFormat::TarGzipUstar,
+            Self::PaxPortableV1 | Self::PaxPortableV2 => ArchiveFormat::TarGzipPax,
+            Self::GnuLongNamePortableV1 | Self::GnuLongNamePortableV2 => {
+                ArchiveFormat::TarGzipGnuLongName
+            }
         }
     }
 
     pub const fn policy_format(self) -> &'static str {
         match self {
-            Self::UstarPortableV1 => crate::policy::POLICY_FORMAT_TAR_GZIP_USTAR,
-            Self::PaxPortableV1 => crate::policy::POLICY_FORMAT_TAR_GZIP_PAX,
-            Self::GnuLongNamePortableV1 => crate::policy::POLICY_FORMAT_TAR_GZIP_GNU_LONGNAME,
+            Self::UstarPortableV1 | Self::UstarPortableV2 => {
+                crate::policy::POLICY_FORMAT_TAR_GZIP_USTAR
+            }
+            Self::PaxPortableV1 | Self::PaxPortableV2 => crate::policy::POLICY_FORMAT_TAR_GZIP_PAX,
+            Self::GnuLongNamePortableV1 | Self::GnuLongNamePortableV2 => {
+                crate::policy::POLICY_FORMAT_TAR_GZIP_GNU_LONGNAME
+            }
         }
     }
 }
@@ -501,6 +544,7 @@ pub enum PaxExtensionKind {
 pub enum PaxKeyword {
     Path,
     Size,
+    Mtime,
 }
 
 /// Exact source of an effective PAX member value.
@@ -1266,6 +1310,38 @@ struct TarPaxPortableV1Profile {
 }
 
 #[derive(Clone, Debug, Serialize)]
+struct TarPaxPortableV2Profile {
+    schema: &'static str,
+    status: &'static str,
+    format: &'static str,
+    base_profile: &'static str,
+    base_profile_sha256: String,
+    extension_types: [&'static str; 2],
+    extension_carrier_names: &'static str,
+    underlying_member_names: &'static str,
+    extension_materialization: &'static str,
+    record_encoding: &'static str,
+    length_encoding: &'static str,
+    record_consumption: &'static str,
+    keywords: [&'static str; 3],
+    duplicate_keywords: &'static str,
+    unknown_keywords: &'static str,
+    empty_values: &'static str,
+    path_values: &'static str,
+    size_values: &'static str,
+    mtime_values: &'static str,
+    precedence: &'static str,
+    global_state: &'static str,
+    local_state: &'static str,
+    max_extension_payload_bytes: u32,
+    max_extension_headers: u16,
+    max_records_per_extension: u8,
+    max_keyword_scan_bytes: u8,
+    max_effective_path_bytes: &'static str,
+    denied_features: [&'static str; 10],
+}
+
+#[derive(Clone, Debug, Serialize)]
 struct TarGnuLongNamePortableV1Profile {
     schema: &'static str,
     status: &'static str,
@@ -1359,6 +1435,14 @@ fn tar_ustar_portable_v1_profile() -> TarUstarPortableV1Profile {
     }
 }
 
+fn tar_ustar_portable_v2_profile() -> TarUstarPortableV1Profile {
+    TarUstarPortableV1Profile {
+        schema: TAR_USTAR_PORTABLE_V2,
+        checksum: "six-octal-digits-nul-space-or-leading-zero-seven-octal-digits-nul-or-space;unsigned-byte-sum-with-spaces",
+        ..tar_ustar_portable_v1_profile()
+    }
+}
+
 fn tar_gzip_ustar_portable_v1_profile() -> TarGzipUstarPortableV1Profile {
     TarGzipUstarPortableV1Profile {
         schema: TAR_GZIP_USTAR_PORTABLE_V1,
@@ -1374,6 +1458,15 @@ fn tar_gzip_ustar_portable_v1_profile() -> TarGzipUstarPortableV1Profile {
         derived_output: "private-immutable-bounded-and-sha256-bound",
         inner_profile: TAR_USTAR_PORTABLE_V1,
         inner_profile_sha256: tar_ustar_portable_v1_digest(),
+    }
+}
+
+fn tar_gzip_ustar_portable_v2_profile() -> TarGzipUstarPortableV1Profile {
+    TarGzipUstarPortableV1Profile {
+        schema: TAR_GZIP_USTAR_PORTABLE_V2,
+        inner_profile: TAR_USTAR_PORTABLE_V2,
+        inner_profile_sha256: tar_ustar_portable_v2_digest(),
+        ..tar_gzip_ustar_portable_v1_profile()
     }
 }
 
@@ -1395,6 +1488,15 @@ fn tar_gzip_pax_portable_v1_profile() -> TarGzipPaxPortableV1Profile {
     }
 }
 
+fn tar_gzip_pax_portable_v2_profile() -> TarGzipPaxPortableV1Profile {
+    TarGzipPaxPortableV1Profile {
+        schema: TAR_GZIP_PAX_PORTABLE_V2,
+        inner_profile: TAR_PAX_PORTABLE_V2,
+        inner_profile_sha256: tar_pax_portable_v2_digest(),
+        ..tar_gzip_pax_portable_v1_profile()
+    }
+}
+
 fn tar_gzip_gnu_longname_portable_v1_profile() -> TarGzipGnuLongNamePortableV1Profile {
     TarGzipGnuLongNamePortableV1Profile {
         schema: TAR_GZIP_GNU_LONGNAME_PORTABLE_V1,
@@ -1410,6 +1512,15 @@ fn tar_gzip_gnu_longname_portable_v1_profile() -> TarGzipGnuLongNamePortableV1Pr
         derived_output: "private-immutable-bounded-and-sha256-bound",
         inner_profile: TAR_GNU_LONGNAME_PORTABLE_V1,
         inner_profile_sha256: tar_gnu_longname_portable_v1_digest(),
+    }
+}
+
+fn tar_gzip_gnu_longname_portable_v2_profile() -> TarGzipGnuLongNamePortableV1Profile {
+    TarGzipGnuLongNamePortableV1Profile {
+        schema: TAR_GZIP_GNU_LONGNAME_PORTABLE_V2,
+        inner_profile: TAR_GNU_LONGNAME_PORTABLE_V2,
+        inner_profile_sha256: tar_gnu_longname_portable_v2_digest(),
+        ..tar_gzip_gnu_longname_portable_v1_profile()
     }
 }
 
@@ -1602,6 +1713,50 @@ fn tar_pax_portable_v1_profile() -> TarPaxPortableV1Profile {
         max_extension_payload_bytes: 64 * 1024,
         max_extension_headers: 1024,
         max_records_per_extension: 2,
+        max_keyword_scan_bytes: 16,
+        max_effective_path_bytes: "min-8191-and-256-times-policy-max-path-depth-minus-1",
+        denied_features: [
+            "gnu-long-name",
+            "gnu-long-link",
+            "sparse-file",
+            "hard-link",
+            "symbolic-link",
+            "device-or-fifo",
+            "base-256-numbers",
+            "mixed-pax-and-gnu-state",
+            "orphan-local-header",
+            "concatenated-archive",
+        ],
+    }
+}
+
+fn tar_pax_portable_v2_profile() -> TarPaxPortableV2Profile {
+    TarPaxPortableV2Profile {
+        schema: TAR_PAX_PORTABLE_V2,
+        status: "supported-preview",
+        format: "posix-pax",
+        base_profile: TAR_USTAR_PORTABLE_V2,
+        base_profile_sha256: tar_ustar_portable_v2_digest(),
+        extension_types: ["global-g", "local-x"],
+        extension_carrier_names: "structurally-valid-ustar-text-not-destination-validated",
+        underlying_member_names: "structurally-valid-ustar-text-destination-validated-only-when-effective",
+        extension_materialization: "metadata-only-never-a-member",
+        record_encoding: "decimal-length-space-keyword-equals-value-newline",
+        length_encoding: "canonical-ascii-decimal-no-leading-zero-max-20-digits",
+        record_consumption: "declared-length-exact-and-entire-payload-consumed",
+        keywords: ["path", "size", "mtime"],
+        duplicate_keywords: "denied-within-one-extension",
+        unknown_keywords: "denied",
+        empty_values: "denied",
+        path_values: "strict-utf8-portable-path-v1",
+        size_values: "canonical-ascii-decimal-u64",
+        mtime_values: "ascii-digits-optional-dot-digits-1-to-32-bytes-recorded-not-applied",
+        precedence: "local-over-global-over-ustar",
+        global_state: "fixed-path-and-size-fields-last-global-value-persists",
+        local_state: "at-most-one-pending-header-consumed-by-exactly-one-file-or-directory",
+        max_extension_payload_bytes: 64 * 1024,
+        max_extension_headers: 16_384,
+        max_records_per_extension: 3,
         max_keyword_scan_bytes: 16,
         max_effective_path_bytes: "min-8191-and-256-times-policy-max-path-depth-minus-1",
         denied_features: [
@@ -1945,8 +2100,40 @@ pub fn tar_ustar_portable_v1_digest() -> String {
     hex_sha256(&tar_ustar_portable_v1_canonical_bytes())
 }
 
+fn tar_gnu_longname_portable_v2_profile() -> TarGnuLongNamePortableV1Profile {
+    TarGnuLongNamePortableV1Profile {
+        schema: TAR_GNU_LONGNAME_PORTABLE_V2,
+        checksum: "six-octal-digits-nul-space-or-leading-zero-seven-octal-digits-nul-or-space;unsigned-byte-sum-with-spaces",
+        ..tar_gnu_longname_portable_v1_profile()
+    }
+}
+
 pub fn tar_gzip_ustar_portable_v1_digest() -> String {
     hex_sha256(&tar_gzip_ustar_portable_v1_canonical_bytes())
+}
+
+pub fn tar_ustar_portable_v2_digest() -> String {
+    hex_sha256(&tar_ustar_portable_v2_canonical_bytes())
+}
+
+pub fn tar_gzip_ustar_portable_v2_digest() -> String {
+    hex_sha256(&tar_gzip_ustar_portable_v2_canonical_bytes())
+}
+
+pub fn tar_pax_portable_v2_digest() -> String {
+    hex_sha256(&tar_pax_portable_v2_canonical_bytes())
+}
+
+pub fn tar_gnu_longname_portable_v2_digest() -> String {
+    hex_sha256(&tar_gnu_longname_portable_v2_canonical_bytes())
+}
+
+pub fn tar_gzip_pax_portable_v2_digest() -> String {
+    hex_sha256(&tar_gzip_pax_portable_v2_canonical_bytes())
+}
+
+pub fn tar_gzip_gnu_longname_portable_v2_digest() -> String {
+    hex_sha256(&tar_gzip_gnu_longname_portable_v2_canonical_bytes())
 }
 
 pub fn tar_gzip_pax_portable_v1_digest() -> String {
@@ -2006,9 +2193,14 @@ pub fn zip64_strict_ascii_v1_canonical_bytes() -> Vec<u8> {
     serde_json::to_vec(&zip64_strict_ascii_v1_profile()).expect("profile serializes")
 }
 
-/// Canonical JSON bytes hashed by the portable POSIX ustar interpretation.
+/// Canonical JSON bytes hashed by the portable POSIX ustar v1 interpretation.
 pub fn tar_ustar_portable_v1_canonical_bytes() -> Vec<u8> {
     serde_json::to_vec(&tar_ustar_portable_v1_profile()).expect("profile serializes")
+}
+
+/// Canonical JSON bytes hashed by the portable POSIX ustar v2 interpretation.
+pub fn tar_ustar_portable_v2_canonical_bytes() -> Vec<u8> {
+    serde_json::to_vec(&tar_ustar_portable_v2_profile()).expect("profile serializes")
 }
 
 /// Canonical JSON bytes hashed by the gzip-wrapped portable ustar interpretation.
@@ -2016,14 +2208,29 @@ pub fn tar_gzip_ustar_portable_v1_canonical_bytes() -> Vec<u8> {
     serde_json::to_vec(&tar_gzip_ustar_portable_v1_profile()).expect("profile serializes")
 }
 
+/// Canonical JSON bytes hashed by the gzip-wrapped portable ustar v2 interpretation.
+pub fn tar_gzip_ustar_portable_v2_canonical_bytes() -> Vec<u8> {
+    serde_json::to_vec(&tar_gzip_ustar_portable_v2_profile()).expect("profile serializes")
+}
+
 /// Canonical JSON bytes hashed by the gzip-wrapped portable PAX interpretation.
 pub fn tar_gzip_pax_portable_v1_canonical_bytes() -> Vec<u8> {
     serde_json::to_vec(&tar_gzip_pax_portable_v1_profile()).expect("profile serializes")
 }
 
+/// Canonical JSON bytes hashed by the gzip-wrapped portable PAX v2 interpretation.
+pub fn tar_gzip_pax_portable_v2_canonical_bytes() -> Vec<u8> {
+    serde_json::to_vec(&tar_gzip_pax_portable_v2_profile()).expect("profile serializes")
+}
+
 /// Canonical JSON bytes hashed by the gzip-wrapped old-GNU long-name interpretation.
 pub fn tar_gzip_gnu_longname_portable_v1_canonical_bytes() -> Vec<u8> {
     serde_json::to_vec(&tar_gzip_gnu_longname_portable_v1_profile()).expect("profile serializes")
+}
+
+/// Canonical JSON bytes hashed by the gzip-wrapped old-GNU long-name v2 interpretation.
+pub fn tar_gzip_gnu_longname_portable_v2_canonical_bytes() -> Vec<u8> {
+    serde_json::to_vec(&tar_gzip_gnu_longname_portable_v2_profile()).expect("profile serializes")
 }
 
 /// Canonical JSON bytes hashed by the zstd-wrapped portable ustar interpretation.
@@ -2051,9 +2258,19 @@ pub fn tar_pax_portable_v1_canonical_bytes() -> Vec<u8> {
     serde_json::to_vec(&tar_pax_portable_v1_profile()).expect("profile serializes")
 }
 
+/// Canonical JSON bytes hashed by the portable POSIX PAX v2 interpretation.
+pub fn tar_pax_portable_v2_canonical_bytes() -> Vec<u8> {
+    serde_json::to_vec(&tar_pax_portable_v2_profile()).expect("profile serializes")
+}
+
 /// Canonical JSON bytes hashed by the old-GNU long-name interpretation.
 pub fn tar_gnu_longname_portable_v1_canonical_bytes() -> Vec<u8> {
     serde_json::to_vec(&tar_gnu_longname_portable_v1_profile()).expect("profile serializes")
+}
+
+/// Canonical JSON bytes hashed by the old-GNU long-name v2 interpretation.
+pub fn tar_gnu_longname_portable_v2_canonical_bytes() -> Vec<u8> {
+    serde_json::to_vec(&tar_gnu_longname_portable_v2_profile()).expect("profile serializes")
 }
 
 pub fn is_denied_extra_id(id: u16) -> bool {
@@ -3768,6 +3985,76 @@ mod tests {
         assert_eq!(
             tar_gzip_gnu_longname_portable_v1_digest(),
             "622943e9629c4acc7cfeb446eb9f2d16bb245db589c1a200e885a9d69a02295a"
+        );
+    }
+
+    #[test]
+    fn v2_tar_profiles_preserve_v1_and_have_distinct_digests() {
+        assert_eq!(
+            tar_ustar_portable_v1_digest(),
+            "3c87c5ec4c1ad5377eb60ebb308e9e394aaf7a4133dddf5587829b4510af1700"
+        );
+        assert_eq!(
+            tar_pax_portable_v1_digest(),
+            "db951f620acf54e67845144e138f9f16994439847a97601e20a424dfea7f4445"
+        );
+        assert_eq!(
+            tar_gnu_longname_portable_v1_digest(),
+            "08fe2698806da997bc42e7e13a45cbf412a4a7056dec39c62456202680b91fa4"
+        );
+        assert_eq!(
+            tar_gzip_ustar_portable_v1_digest(),
+            "914acdc0eab541483309a6838716fe837488ca80a1b7758383f28e47470925e1"
+        );
+        assert_eq!(
+            tar_gzip_pax_portable_v1_digest(),
+            "6cc91b2b8563b5b070b44bf357a5c62e5d9dda0aedc374d7a08cd80da9c5434f"
+        );
+        assert_eq!(
+            tar_gzip_gnu_longname_portable_v1_digest(),
+            "622943e9629c4acc7cfeb446eb9f2d16bb245db589c1a200e885a9d69a02295a"
+        );
+
+        let ustar_v2 = tar_ustar_portable_v2_profile();
+        let pax_v2 = tar_pax_portable_v2_profile();
+        let gnu_v2 = tar_gnu_longname_portable_v2_profile();
+        let gz_ustar_v2 = tar_gzip_ustar_portable_v2_profile();
+        let gz_pax_v2 = tar_gzip_pax_portable_v2_profile();
+        let gz_gnu_v2 = tar_gzip_gnu_longname_portable_v2_profile();
+
+        assert_eq!(ustar_v2.schema, TAR_USTAR_PORTABLE_V2);
+        assert_eq!(pax_v2.schema, TAR_PAX_PORTABLE_V2);
+        assert_eq!(pax_v2.keywords, ["path", "size", "mtime"]);
+        assert_eq!(pax_v2.max_extension_headers, 16_384);
+        assert_eq!(pax_v2.max_records_per_extension, 3);
+        assert_eq!(gnu_v2.schema, TAR_GNU_LONGNAME_PORTABLE_V2);
+        assert_eq!(gz_ustar_v2.inner_profile, TAR_USTAR_PORTABLE_V2);
+        assert_eq!(gz_pax_v2.inner_profile, TAR_PAX_PORTABLE_V2);
+        assert_eq!(gz_gnu_v2.inner_profile, TAR_GNU_LONGNAME_PORTABLE_V2);
+
+        assert_eq!(
+            tar_ustar_portable_v2_digest(),
+            "6b6477df883c78e61da11b42995b4179f0fba98ac3f2526f07e69ab926ce5dc1"
+        );
+        assert_eq!(
+            tar_pax_portable_v2_digest(),
+            "c69c299195cbacdec5608fefcabca559a84bd1864b3267ae6af33c2ed1cbc49f"
+        );
+        assert_eq!(
+            tar_gnu_longname_portable_v2_digest(),
+            "ae1c470ad216d19a5a9efaf28e94c032347f16e84b9df9f685b218c5f0a3f16c"
+        );
+        assert_eq!(
+            tar_gzip_ustar_portable_v2_digest(),
+            "8fc12fc57d5296d5241cde73275823a96f29fd9325ba5b42a86c696d673f0519"
+        );
+        assert_eq!(
+            tar_gzip_pax_portable_v2_digest(),
+            "8bcba62667d99bb94df0eb8794cdd466414f217174acf8b300d8ae6d74a40fd7"
+        );
+        assert_eq!(
+            tar_gzip_gnu_longname_portable_v2_digest(),
+            "50fb9abea9be132d351c922a6bb71e050f1d7dcadb381720ba217620958408f4"
         );
     }
 }

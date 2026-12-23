@@ -69,13 +69,14 @@ The file name does not select a format. Pass the profile that matches how the by
 |---|---|
 | Ordinary ZIP | `zip` (the default) |
 | ZIP64 | `zip64` |
-| GNU tar `--format=ustar`, uncompressed | `tar-ustar` |
-| That ustar stream inside gzip, zstd, xz, or bzip2 | `tar-gzip-ustar`, `tar-zstd-ustar`, `tar-xz-ustar`, or `tar-bzip2-ustar` |
+| GNU tar `--format=ustar`, uncompressed | `tar-ustar`, or `tar-ustar-v2` (also admits leading-zero 7-digit checksums) |
+| That ustar stream inside gzip, zstd, xz, or bzip2 | `tar-gzip-ustar` (`tar-gzip-ustar-v2`), `tar-zstd-ustar`, `tar-xz-ustar`, or `tar-bzip2-ustar` |
 | GNU tar `--format=pax` or `--format=posix` after `atime`, `ctime`, and `mtime` are deleted, leaving only `path` and `size` | `tar-pax`, or `tar-gzip-pax` when gzip-wrapped |
-| Python `tarfile` or `shutil.make_archive(..., "gztar")` (default PAX since Python 3.8 includes `mtime`) | Refused under PAX unless `atime`, `ctime`, and `mtime` are omitted. Rebuild with `tarfile.open(..., format=tarfile.USTAR_FORMAT)` for `tar-ustar` or `tar-gzip-ustar`. |
-| A GNU long name inside the portable long-name profile | `tar-gnu-longname`, or `tar-gzip-gnu-longname` when gzip-wrapped |
-| `git archive`, `npm pack`, and `maturin` | Refused. The checksum field is seven octal digits. Rebuild with ustar, or with the closed PAX recipe above. |
-| bsdtar | Only ustar output, or the same closed PAX recipe, is in scope. |
+| Python sdist or PAX tar with `mtime` (recorded, never applied) and optional 7-digit checksum | `tar-pax-v2`, or `tar-gzip-pax-v2` when gzip-wrapped |
+| Python `tarfile` or `shutil.make_archive(..., "gztar")` (default PAX since Python 3.8 includes `mtime`) | Use `tar-pax-v2` / `tar-gzip-pax-v2` when only `path`, `size`, and `mtime` are present, or omit timestamps for v1 |
+| A GNU long name inside the portable long-name profile | `tar-gnu-longname` (`tar-gnu-longname-v2`), or `tar-gzip-gnu-longname` (`tar-gzip-gnu-longname-v2`) when gzip-wrapped |
+| `git archive`, `npm pack`, and `maturin` | Refused on v1 profiles because their checksum is seven octal digits; admitted by the matching `*-v2` selection when the rest of the header satisfies the closed portable rules |
+| bsdtar | Only ustar output, closed PAX (`v1`), or `mtime`-only PAX (`v2`), is in scope. |
 | Copy-only 7z | `7z-copy` |
 
 Executable permission bits are not restored. The exact Poetry 2.4.2 fixture stays on CPython 3.12 because its wheelhouse is `cp312`. New work treats CPython 3.11 through 3.15 as maintained.
