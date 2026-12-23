@@ -49,4 +49,4 @@ Anything that would require guessing is a finding and, under default policy, a h
 - szips tests (`../`, colon ADS).
 - TAR PAX bomb fixtures (exarch’s class).
 
-CI job: `ZipDiff 14-class gate`. A nightly `cargo fuzz` job on ZIP bytes that must never materialize outside its destination remains planned.
+CI job: `ZipDiff 14-class gate`. Public inspect-only ZIP32 fuzz targets (`zip32_strict_ascii_v1`, `zip32_portable_utf8_v1`), ClusterFuzzLite batch/prune lanes, and the offline admitted-set oracle against pinned `zip` 9.2.2 are documented in [ZIP32 fuzzing and admitted-set differential oracle](zip32-differential-oracle.md).

@@ -42,6 +42,8 @@ $ExpectedFuzzJobs = @(
     'Bounded xz-wrapped portable ustar TAR'
     'Bounded bzip2-wrapped portable ustar TAR'
     'Bounded Copy-only 7z container'
+    'Bounded strict ASCII ZIP32'
+    'Bounded portable UTF-8 ZIP32'
 )
 $ExpectedCiJobs = @(
     'Format, lint, test, and docs'

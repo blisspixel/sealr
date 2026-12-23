@@ -111,4 +111,18 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "zip32_strict_ascii_v1"
+path = "fuzz_targets/zip32_strict_ascii_v1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zip32_portable_utf8_v1"
+path = "fuzz_targets/zip32_portable_utf8_v1.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]

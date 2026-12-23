@@ -1,0 +1,18 @@
+{
+  "schema": "sealr.zip32-differential-ledger.v1",
+  "oracle": {
+    "crate": "zip",
+    "version": "9.2.2"
+  },
+  "profiles": [
+    {
+      "id": "sealr.profile.zip.strict-ascii.v1",
+      "sha256": "da3a2145d48decf8f8995ea01f1ddd0adb587f7f3544d4642bb8bb07b8f039f5"
+    },
+    {
+      "id": "sealr.profile.zip.portable-utf8.v1",
+      "sha256": "acee86158d481adff96da0277a470ba753d6208ede74bc48586bb0134db5152e"
+    }
+  ],
+  "entries": []
+}
