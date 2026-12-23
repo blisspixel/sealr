@@ -84,6 +84,11 @@ pub fn parse_log(log_file: &mut File, target_disk_len: u64) -> Result<ParsedLog,
         return Err(format!("unsupported write log sector size {sectorsize}"));
     }
     let sector_u64 = u64::from(sectorsize);
+    if log_len < sector_u64 {
+        return Err(format!(
+            "write log length {log_len} is smaller than declared sector size {sectorsize}"
+        ));
+    }
     if !target_disk_len.is_multiple_of(sector_u64) {
         return Err(format!(
             "target image size {target_disk_len} is not aligned to log sector size {sectorsize}"
@@ -133,6 +138,11 @@ pub fn parse_log(log_file: &mut File, target_disk_len: u64) -> Result<ParsedLog,
             }
             round_up_sector(data_len, sector_u64)?
         } else if flags & LOG_DISCARD_FLAG != 0 {
+            if data_len != 0 {
+                return Err(format!(
+                    "discard entry {index} unexpectedly carries data_len={data_len}"
+                ));
+            }
             let end_byte = sector
                 .checked_add(nr_sectors)
                 .and_then(|end_sec| end_sec.checked_mul(sector_u64))
@@ -144,6 +154,11 @@ pub fn parse_log(log_file: &mut File, target_disk_len: u64) -> Result<ParsedLog,
             }
             0
         } else if nr_sectors > 0 {
+            if data_len != 0 {
+                return Err(format!(
+                    "write entry {index} unexpectedly carries data_len={data_len}"
+                ));
+            }
             let byte_len = nr_sectors
                 .checked_mul(sector_u64)
                 .ok_or_else(|| format!("write entry {index} byte length overflow"))?;
@@ -421,5 +436,27 @@ mod tests {
         // Target disk smaller than written sector
         std::fs::write(&log_path.0, &valid).unwrap();
         assert!(parse_log(&mut File::open(&log_path.0).unwrap(), 0).is_err());
+
+        // Superblock declaring 4096-byte sector on a 512-byte log file
+        let mut short_4k = vec![0_u8; 512];
+        short_4k[0..8].copy_from_slice(&WRITE_LOG_MAGIC.to_le_bytes());
+        short_4k[8..16].copy_from_slice(&WRITE_LOG_VERSION.to_le_bytes());
+        short_4k[16..24].copy_from_slice(&0_u64.to_le_bytes());
+        short_4k[24..28].copy_from_slice(&4096_u32.to_le_bytes());
+        std::fs::write(&log_path.0, &short_4k).unwrap();
+        assert!(parse_log(&mut File::open(&log_path.0).unwrap(), 4096).is_err());
+
+        // Nonzero data_len on write entry
+        let mut nonzero_write = valid.clone();
+        nonzero_write[512 + 24] = 1;
+        std::fs::write(&log_path.0, &nonzero_write).unwrap();
+        assert!(parse_log(&mut File::open(&log_path.0).unwrap(), 4096).is_err());
+
+        // Nonzero data_len on discard entry
+        let mut nonzero_discard = valid;
+        nonzero_discard[512 + 16] = LOG_DISCARD_FLAG as u8;
+        nonzero_discard[512 + 24] = 1;
+        std::fs::write(&log_path.0, &nonzero_discard).unwrap();
+        assert!(parse_log(&mut File::open(&log_path.0).unwrap(), 4096).is_err());
     }
 }

@@ -141,6 +141,10 @@ pub(super) fn run(
         OperationKind::Materialize,
     ) {
         Ok(result) => result,
+        Err(error) if error.kind() == SupervisionErrorKind::Reap => {
+            stage.abandon();
+            return Err(error);
+        }
         Err(error) => return Err(abort_infrastructure(&mut stage, error)),
     };
     drop(stage_descriptor);

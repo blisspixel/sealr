@@ -211,6 +211,13 @@ impl SourceChunkTree {
 }
 
 impl ChunkMerkleProof {
+    /// Verify `leaves` against `expected_root` for a `sealr.source-chunk-merkle.v1`
+    /// tree.
+    ///
+    /// Note: v1 intentionally does not mix `source_len` or `chunk_count` into
+    /// leaf or root hashes, so `source_len` must be authenticated out of band
+    /// (as done by the supervisor-sealed planning binding) before relying on a
+    /// proof.
     pub(crate) fn verify(
         &self,
         source_len: u64,

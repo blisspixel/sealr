@@ -1260,13 +1260,23 @@ fn drain_member_pipe(
         if polled == 0 {
             continue;
         }
-        if descriptors[2].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0 {
+        if descriptors[2].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP | libc::POLLNVAL)
+            != 0
+        {
+            if descriptors[2].revents & libc::POLLNVAL != 0 {
+                return Err(protocol("member-read worker pidfd became invalid"));
+            }
             let status = child
                 .reap_until(deadline)
                 .map_err(|error| fail(SupervisionErrorKind::Reap, error))?;
             return Err(fail(
                 SupervisionErrorKind::WorkerExit,
                 format!("member-read worker exited before finalization as {status}"),
+            ));
+        }
+        if !eof && descriptors[0].revents & (libc::POLLERR | libc::POLLNVAL) != 0 {
+            return Err(protocol(
+                "member-read output pipe reported an error condition",
             ));
         }
         if !eof && descriptors[0].revents & (libc::POLLIN | libc::POLLHUP) != 0 {
@@ -1301,6 +1311,11 @@ fn drain_member_pipe(
                     Err(error) => return Err(fail(SupervisionErrorKind::Protocol, error)),
                 }
             }
+        }
+        if descriptors[1].revents & libc::POLLNVAL != 0 {
+            return Err(protocol(
+                "member-read worker control descriptor became invalid",
+            ));
         }
         if descriptors[1].revents & (libc::POLLIN | libc::POLLERR | libc::POLLHUP) != 0 {
             let (frame, returned) = receive_packet(control, None)

@@ -1687,6 +1687,7 @@ pub fn execute_update(
         &extracted_parent,
         target,
         &selected.version,
+        &actual_sha256,
     ) {
         Ok(bundle_dir) => bundle_dir,
         Err(error) => {
@@ -1862,6 +1863,7 @@ fn extract_and_validate_bundle(
     extracted_dir: &Path,
     target: TargetPlatform,
     version: &SemVer,
+    expected_sha256: &str,
 ) -> Result<PathBuf, String> {
     let (policy, options) = match target {
         TargetPlatform::WindowsX86_64Msvc => (Policy::default_v1(), ApplyOptions::new()),
@@ -1894,6 +1896,12 @@ fn extract_and_validate_bundle(
             .unwrap_or_else(|| "materialization did not commit".to_owned());
         return Err(format!(
             "verified release archive failed safe extraction: {first_finding}"
+        ));
+    }
+    if outcome.receipt.source.sha256() != Some(expected_sha256) {
+        return Err(format!(
+            "extracted release archive source digest {:?} does not match authenticated SHA-256 {expected_sha256}",
+            outcome.receipt.source.sha256()
         ));
     }
 
@@ -2239,20 +2247,15 @@ impl TempDirGuard {
                 .map(|duration| duration.as_nanos())
                 .unwrap_or(0);
             let candidate = parent.join(format!("{prefix}-{pid}-{nanos:x}-{seq}"));
-            match fs::create_dir(&candidate) {
-                Ok(()) => {
-                    #[cfg(unix)]
-                    {
-                        use std::os::unix::fs::PermissionsExt;
-                        if let Err(error) =
-                            fs::set_permissions(&candidate, fs::Permissions::from_mode(0o700))
-                        {
-                            let _ = fs::remove_dir_all(&candidate);
-                            return Err(error);
-                        }
-                    }
-                    return Ok(Self { path: candidate });
-                }
+            #[cfg(unix)]
+            let created = {
+                use std::os::unix::fs::DirBuilderExt;
+                fs::DirBuilder::new().mode(0o700).create(&candidate)
+            };
+            #[cfg(not(unix))]
+            let created = fs::create_dir(&candidate);
+            match created {
+                Ok(()) => return Ok(Self { path: candidate }),
                 Err(error) if error.kind() == io::ErrorKind::AlreadyExists => continue,
                 Err(error) => return Err(error),
             }
@@ -3365,12 +3368,18 @@ mod tests {
             TargetPlatform::WindowsX86_64Msvc,
         ] {
             let archive_bytes = build_release_archive(target, &v20, target.triple());
+            let expected_sha = hex_sha256(&archive_bytes);
             let archive_path = temp.path().join(target.archive_name(&v20));
             fs::write(&archive_path, &archive_bytes).unwrap();
             let extracted_dir = temp.path().join(format!("extracted-{}", target.triple()));
-            let bundle_dir =
-                extract_and_validate_bundle(&archive_path, &extracted_dir, target, &v20)
-                    .unwrap_or_else(|error| panic!("{} failed: {error}", target.triple()));
+            let bundle_dir = extract_and_validate_bundle(
+                &archive_path,
+                &extracted_dir,
+                target,
+                &v20,
+                &expected_sha,
+            )
+            .unwrap_or_else(|error| panic!("{} failed: {error}", target.triple()));
             assert_eq!(
                 fs::read_to_string(bundle_dir.join(target.cli_binary_name())).unwrap(),
                 format!("sealr-bin-{}", target.triple())
@@ -3422,16 +3431,38 @@ mod tests {
             tar.resize(tar.len().next_multiple_of(512), 0);
         }
         tar.resize(tar.len() + 1024, 0);
+        let archive_bytes = build_stored_gzip(&tar);
+        let archive_sha = hex_sha256(&archive_bytes);
         let archive_path = temp.path().join(target.archive_name(&v20));
-        fs::write(&archive_path, build_stored_gzip(&tar)).unwrap();
+        fs::write(&archive_path, &archive_bytes).unwrap();
         let err = extract_and_validate_bundle(
             &archive_path,
             &temp.path().join("extracted"),
             target,
             &v20,
+            &archive_sha,
         )
         .unwrap_err();
         assert!(err.contains("sealr-worker SHA-256 mismatch"), "{err}");
+
+        // Source-swap detection: even a structurally valid bundle is rejected if its
+        // authenticated SHA-256 differs from what extract_and_validate_bundle reads.
+        let valid_target = test_target();
+        let valid_bytes = build_release_archive(valid_target, &v20, "swap-test");
+        let valid_path = temp.path().join("swap-test-bundle.archive");
+        fs::write(&valid_path, &valid_bytes).unwrap();
+        let swap_err = extract_and_validate_bundle(
+            &valid_path,
+            &temp.path().join("extracted-swap"),
+            valid_target,
+            &v20,
+            &"f".repeat(64),
+        )
+        .unwrap_err();
+        assert!(
+            swap_err.contains("does not match authenticated SHA-256"),
+            "{swap_err}"
+        );
     }
 
     #[test]

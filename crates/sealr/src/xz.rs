@@ -29,7 +29,7 @@ pub(crate) const STREAM_HEADER_LEN: u64 = 12;
 pub(crate) const STREAM_FOOTER_LEN: u64 = 12;
 const HEADER_MAGIC: [u8; 6] = [0xFD, b'7', b'z', b'X', b'Z', 0x00];
 const FOOTER_MAGIC: [u8; 2] = *b"YZ";
-const LZMA2_FILTER_ID: u64 = 0x21;
+pub(crate) const LZMA2_FILTER_ID: u64 = 0x21;
 /// The zstd-precedent dictionary ceiling: the `xz -6` / Python / dpkg default.
 pub(crate) const MAX_DICT_BYTES: u32 = 8 * 1024 * 1024;
 /// Bounded multi-block: stock `xz` splits at three dictionaries per block, so
@@ -856,7 +856,7 @@ fn classify_trailing(source: &SourceSnapshot<'_>, consumed: u64) -> XzError {
 }
 
 /// Decode the spec's multibyte integer, requiring minimal encoding.
-fn decode_varint(bytes: &[u8], cursor: &mut usize) -> Result<u64, XzError> {
+pub(crate) fn decode_varint(bytes: &[u8], cursor: &mut usize) -> Result<u64, XzError> {
     let mut value = 0_u64;
     let mut consumed = 0_usize;
     loop {

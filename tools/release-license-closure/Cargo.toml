@@ -17,3 +17,6 @@ serde_json.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 sealr-worker-bootstrap-lab = { version = "=0.1.0-alpha.20", path = "../worker-bootstrap", default-features = false }
+
+[lints.cargo]
+unused_dependencies = "allow"

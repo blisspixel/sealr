@@ -428,6 +428,9 @@ struct WorkerIdentity {
 
 #[cfg(target_os = "linux")]
 fn read_worker_manifest(manifest_path: &Path) -> Result<WorkerIdentity, SupervisionError> {
+    use rustix::fd::AsRawFd;
+    use rustix::fs::{FileType, Mode, OFlags, ResolveFlags};
+
     if !manifest_path.is_absolute() {
         return helper_artifact_error("worker manifest path must be absolute");
     }
@@ -437,26 +440,71 @@ fn read_worker_manifest(manifest_path: &Path) -> Result<WorkerIdentity, Supervis
         ));
     }
 
-    let mut file = File::open(manifest_path).map_err(|error| {
+    let root = rustix::fs::open(
+        "/",
+        OFlags::RDONLY | OFlags::DIRECTORY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| {
+        SupervisionError::new(
+            SupervisionErrorKind::HelperArtifact,
+            format!("worker manifest root open failed: {error}"),
+        )
+    })?;
+    let relative = manifest_path.strip_prefix("/").map_err(|_| {
+        helper_artifact_error::<()>("worker manifest path must be absolute").unwrap_err()
+    })?;
+    let pinned = rustix::fs::openat2(
+        &root,
+        relative,
+        OFlags::PATH | OFlags::CLOEXEC,
+        Mode::empty(),
+        ResolveFlags::BENEATH | ResolveFlags::NO_SYMLINKS | ResolveFlags::NO_MAGICLINKS,
+    )
+    .map_err(|error| {
         SupervisionError::new(
             SupervisionErrorKind::HelperArtifact,
             format!("worker manifest open failed: {error}"),
         )
     })?;
-    let metadata = file.metadata().map_err(|error| {
+    let metadata = rustix::fs::fstat(&pinned).map_err(|error| {
         SupervisionError::new(
             SupervisionErrorKind::HelperArtifact,
             format!("worker manifest metadata failed: {error}"),
         )
     })?;
-    if !metadata.is_file() {
+    if !FileType::from_raw_mode(metadata.st_mode).is_file() {
         return helper_artifact_error("worker manifest is not a regular file");
     }
-    if metadata.len() == 0 || metadata.len() > MAX_WORKER_MANIFEST_BYTES {
+    let expected_len = u64::try_from(metadata.st_size).map_err(|_| {
+        helper_artifact_error::<()>("worker manifest length is negative").unwrap_err()
+    })?;
+    if expected_len == 0 || expected_len > MAX_WORKER_MANIFEST_BYTES {
         return helper_artifact_error(format!(
             "worker manifest length must be in 1..={MAX_WORKER_MANIFEST_BYTES} bytes"
         ));
     }
+    let readable = rustix::fs::open(
+        format!("/proc/self/fd/{}", pinned.as_raw_fd()),
+        OFlags::RDONLY | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .map_err(|error| {
+        SupervisionError::new(
+            SupervisionErrorKind::HelperArtifact,
+            format!("worker manifest reopen failed: {error}"),
+        )
+    })?;
+    let readable_stat = rustix::fs::fstat(&readable).map_err(|error| {
+        SupervisionError::new(
+            SupervisionErrorKind::HelperArtifact,
+            format!("worker manifest reopen metadata failed: {error}"),
+        )
+    })?;
+    if readable_stat.st_dev != metadata.st_dev || readable_stat.st_ino != metadata.st_ino {
+        return helper_artifact_error("worker manifest changed while it was opened");
+    }
+    let mut file = File::from(readable);
     let mut bytes = Vec::new();
     file.by_ref()
         .take(MAX_WORKER_MANIFEST_BYTES + 1)
@@ -467,7 +515,16 @@ fn read_worker_manifest(manifest_path: &Path) -> Result<WorkerIdentity, Supervis
                 format!("worker manifest read failed: {error}"),
             )
         })?;
-    if bytes.len() as u64 != metadata.len() {
+    let post_pinned = rustix::fs::fstat(&pinned).map_err(|error| {
+        SupervisionError::new(
+            SupervisionErrorKind::HelperArtifact,
+            format!("worker manifest post-read metadata failed: {error}"),
+        )
+    })?;
+    if post_pinned.st_dev != metadata.st_dev
+        || post_pinned.st_ino != metadata.st_ino
+        || bytes.len() as u64 != expected_len
+    {
         return helper_artifact_error("worker manifest changed while it was read");
     }
     parse_worker_manifest(manifest_path, &bytes)
@@ -613,6 +670,24 @@ mod manifest_tests {
             .unwrap()
             .replace("\"byte_len\": 17", "\"byte_len\": 0");
         assert!(parse_worker_manifest(path, zero_length.as_bytes()).is_err());
+    }
+
+    #[test]
+    fn worker_manifest_loader_rejects_symlinks() {
+        let mut random = [0_u8; 8];
+        getrandom::fill(&mut random).unwrap();
+        let suffix: String = random.iter().map(|b| format!("{b:02x}")).collect();
+        let root = std::env::temp_dir().join(format!("sealr-manifest-symlink-{suffix}"));
+        std::fs::create_dir(&root).unwrap();
+        let real = root.join("real.json");
+        std::fs::write(&real, manifest("")).unwrap();
+        let link = root.join(WORKER_MANIFEST_NAME);
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+
+        let err = read_worker_manifest(&link).unwrap_err();
+        assert_eq!(err.kind(), SupervisionErrorKind::HelperArtifact);
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
 

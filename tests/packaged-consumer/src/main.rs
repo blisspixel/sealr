@@ -165,6 +165,12 @@ fn main() {
             .unwrap()
     );
     assert_eq!(
+        batch_read[0],
+        wheel_archive
+            .read_member("demo-1.0.data/scripts/demo-script", u64::MAX)
+            .unwrap()
+    );
+    assert_eq!(
         batch_read[1],
         wheel_archive.read_member("demo/caf\u{e9}.py", 16_384).unwrap()
     );

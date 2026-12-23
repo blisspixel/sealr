@@ -40,6 +40,11 @@ pub(crate) fn production_entry(args: &[OsString]) -> Result<(), Box<dyn std::err
     if rustix::process::getppid() != Some(expected_parent) {
         return Err(io::Error::other("worker parent changed before bootstrap entry").into());
     }
+    // SAFETY: PR_SET_DUMPABLE takes only scalar arguments and blocks ptrace
+    // attachment and /proc/pid/{mem,fd,...} dumps from other unprivileged code.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error().into());
+    }
 
     let stdin = std::io::stdin();
     let control = stdin.as_fd();
@@ -73,6 +78,11 @@ pub(crate) fn lab_entry(args: &[OsString]) -> Result<(), Box<dyn std::error::Err
     rustix::process::set_parent_process_death_signal(Some(Signal::KILL))?;
     if rustix::process::getppid() != Some(expected_parent) {
         return Err(io::Error::other("worker parent changed before bootstrap entry").into());
+    }
+    // SAFETY: PR_SET_DUMPABLE takes only scalar arguments and blocks ptrace
+    // attachment and /proc/pid/{mem,fd,...} dumps from other unprivileged code.
+    if unsafe { libc::prctl(libc::PR_SET_DUMPABLE, 0, 0, 0, 0) } != 0 {
+        return Err(io::Error::last_os_error().into());
     }
 
     let stdin = std::io::stdin();

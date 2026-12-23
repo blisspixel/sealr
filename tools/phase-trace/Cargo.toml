@@ -8,7 +8,7 @@ repository.workspace = true
 description = "Bounded diagnostic for Sealr repeated-read phase timings"
 publish = false
 
-[dependencies]
+[target.'cfg(target_os = "linux")'.dependencies]
 sealr = { version = "=0.1.0-alpha.20", path = "../../crates/sealr", features = ["__internal-phase-trace"] }
 sha2.workspace = true
 zip.workspace = true

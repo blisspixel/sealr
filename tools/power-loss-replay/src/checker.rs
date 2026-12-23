@@ -1,6 +1,6 @@
 //! Crash-state verification for ext4 snapshots recovered via `e2fsck` and `debugfs`.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, Read};
 use std::path::{Path, PathBuf};
@@ -105,9 +105,10 @@ pub fn verify_directory_tree(
         ));
     }
 
-    let mut observed = BTreeMap::new();
-    collect_files(root, "", &mut observed)?;
-    if let Some((path, problem)) = compare_files(&observed, expected) {
+    let mut observed_files = BTreeMap::new();
+    let mut observed_dirs = BTreeSet::new();
+    collect_files(root, "", &mut observed_files, &mut observed_dirs)?;
+    if let Some((path, problem)) = compare_files(&observed_files, &observed_dirs, expected) {
         return Ok(TreeOutcome::Partial(format!("{path}: {problem}")));
     }
     Ok(TreeOutcome::Complete)
@@ -122,7 +123,8 @@ enum ObservedFile {
 fn collect_files(
     dir: &Path,
     prefix: &str,
-    out: &mut BTreeMap<String, ObservedFile>,
+    out_files: &mut BTreeMap<String, ObservedFile>,
+    out_dirs: &mut BTreeSet<String>,
 ) -> Result<(), String> {
     let mut names = Vec::new();
     let entries = fs::read_dir(dir)
@@ -151,21 +153,22 @@ fn collect_files(
             .map_err(|error| format!("stat recovered entry {rel}: {error}"))?;
         let file_type = meta.file_type();
         if file_type.is_symlink() {
-            out.insert(
+            out_files.insert(
                 rel,
                 ObservedFile::Invalid("recovered symlink in destination tree".to_owned()),
             );
             continue;
         }
         if file_type.is_dir() {
-            collect_files(&path, &rel, out)?;
+            out_dirs.insert(rel.clone());
+            collect_files(&path, &rel, out_files, out_dirs)?;
         } else if file_type.is_file() {
             let mut file =
                 File::open(&path).map_err(|error| format!("open recovered file {rel}: {error}"))?;
             let (size, sha256) = hash_file(&mut file)?;
-            out.insert(rel, ObservedFile::Regular { size, sha256 });
+            out_files.insert(rel, ObservedFile::Regular { size, sha256 });
         } else {
-            out.insert(
+            out_files.insert(
                 rel,
                 ObservedFile::Invalid("recovered special file in destination tree".to_owned()),
             );
@@ -174,8 +177,23 @@ fn collect_files(
     Ok(())
 }
 
+fn expected_directories(expected: &ExpectedManifest) -> BTreeSet<String> {
+    let mut expected_dirs = BTreeSet::new();
+    for path in expected.members.keys() {
+        let mut cursor = path.as_str();
+        while let Some((parent, _)) = cursor.rsplit_once('/') {
+            if !expected_dirs.insert(parent.to_owned()) {
+                break;
+            }
+            cursor = parent;
+        }
+    }
+    expected_dirs
+}
+
 fn compare_files(
     observed: &BTreeMap<String, ObservedFile>,
+    observed_dirs: &BTreeSet<String>,
     expected: &ExpectedManifest,
 ) -> Option<(String, String)> {
     for (path, entry) in observed {
@@ -208,6 +226,23 @@ fn compare_files(
             return Some((
                 path.clone(),
                 "missing expected file from destination".to_owned(),
+            ));
+        }
+    }
+    let expected_dirs = expected_directories(expected);
+    for dir in observed_dirs {
+        if !expected_dirs.contains(dir) {
+            return Some((
+                dir.clone(),
+                "unexpected directory in destination tree".to_owned(),
+            ));
+        }
+    }
+    for dir in &expected_dirs {
+        if !observed_dirs.contains(dir) {
+            return Some((
+                dir.clone(),
+                "missing expected directory in destination tree".to_owned(),
             ));
         }
     }
@@ -253,11 +288,43 @@ impl Drop for ScratchDir {
     }
 }
 
+pub fn validate_debugfs_dest_name(dest_name: &str) -> Result<(), String> {
+    if dest_name.is_empty() || dest_name == "." || dest_name == ".." {
+        return Err(format!(
+            "invalid destination directory component '{dest_name}'"
+        ));
+    }
+    if dest_name
+        .bytes()
+        .any(|b| !b.is_ascii_graphic() || matches!(b, b'/' | b'\\' | b'"' | b'\'' | b';'))
+    {
+        return Err(format!(
+            "destination directory component '{dest_name}' contains unsafe characters"
+        ));
+    }
+    Ok(())
+}
+
+fn validate_debugfs_host_path(path: &Path) -> Result<String, String> {
+    let text = path
+        .to_str()
+        .ok_or_else(|| "scratch directory path is not valid UTF-8".to_owned())?;
+    if text.bytes().any(|b| {
+        b.is_ascii_whitespace() || b.is_ascii_control() || matches!(b, b'"' | b'\'' | b';')
+    }) {
+        return Err(format!(
+            "scratch directory path '{text}' contains unsafe characters for debugfs"
+        ));
+    }
+    Ok(text.to_owned())
+}
+
 pub fn inspect_ext4_image(
     image_path: &Path,
     dest_name: &str,
     expected: &ExpectedManifest,
 ) -> Result<(StateClass, usize), String> {
+    validate_debugfs_dest_name(dest_name)?;
     let scratch = ScratchDir::create("ext4")?;
     let work_img = scratch.0.join("crash-copy.img");
     fs::copy(image_path, &work_img)
@@ -324,7 +391,8 @@ pub fn inspect_ext4_image(
     let extracted_root = scratch.0.join("extracted");
     fs::create_dir_all(&extracted_root)
         .map_err(|error| format!("create extracted dir: {error}"))?;
-    let rdump_cmd = format!("rdump /{dest_name} {}", extracted_root.display());
+    let safe_root = validate_debugfs_host_path(&extracted_root)?;
+    let rdump_cmd = format!("rdump /{dest_name} {safe_root}");
     let rdump = Command::new("debugfs")
         .arg("-R")
         .arg(&rdump_cmd)
@@ -491,6 +559,26 @@ mod tests {
             verify_directory_tree(&root, &manifest).unwrap(),
             TreeOutcome::Partial(_)
         ));
+
+        // Restored member, then extra unexpected empty directory
+        fs::write(&first_path, &original).unwrap();
+        let extra_dir = root.join("extra-empty-dir");
+        fs::create_dir(&extra_dir).unwrap();
+        assert!(matches!(
+            verify_directory_tree(&root, &manifest).unwrap(),
+            TreeOutcome::Partial(_)
+        ));
+        fs::remove_dir(&extra_dir).unwrap();
+        assert_eq!(
+            verify_directory_tree(&root, &manifest).unwrap(),
+            TreeOutcome::Complete
+        );
+
+        assert!(validate_debugfs_dest_name("published").is_ok());
+        assert!(validate_debugfs_dest_name("foo; rm").is_err());
+        assert!(validate_debugfs_dest_name("../etc").is_err());
+        assert!(validate_debugfs_dest_name("a/b").is_err());
+        assert!(validate_debugfs_dest_name("").is_err());
     }
 
     #[test]
