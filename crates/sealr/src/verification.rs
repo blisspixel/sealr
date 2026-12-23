@@ -9,8 +9,9 @@ use crate::deflate::DeflateDecoder;
 
 use crate::findings::{Finding, FindingCode};
 use crate::ir::{IrMember, MemberEvidence};
-use crate::policy::{ResourceBudget, ratio_exceeds};
+use crate::policy::{RatioScope, ResourceBudget};
 use crate::quota::{QuotaError, QuotaState};
+use crate::ratio::{archive_member_sanity_ceiling, archive_ratio_exceeds, ratio_exceeds};
 use crate::snapshot::finding_from_io;
 use crate::snapshot::{DomainRange, SnapshotDomainId, SnapshotSet};
 
@@ -18,7 +19,7 @@ use crate::snapshot::{DomainRange, SnapshotDomainId, SnapshotSet};
 pub(crate) struct PayloadPlan {
     source: DomainRange,
     codec: PayloadCodec,
-    compressed_size: u64,
+    pub(crate) compressed_size: u64,
     uncompressed_size: u64,
     integrity: PayloadIntegrity,
 }
@@ -308,10 +309,72 @@ pub(crate) fn verify_payload_calls() -> u64 {
     VERIFY_PAYLOAD_CALLS.with(std::cell::Cell::get)
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct ArchiveRatioBudget {
+    pub(crate) max_ratio: u64,
+    pub(crate) archive_comp_bytes: u64,
+    pub(crate) prior_uncomp_bytes: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct PayloadRatioPolicy {
+    pub(crate) member_max_ratio: Option<u64>,
+    pub(crate) archive_budget: Option<ArchiveRatioBudget>,
+}
+
+impl PayloadRatioPolicy {
+    pub(crate) const fn per_member(max_ratio: Option<u64>) -> Self {
+        Self {
+            member_max_ratio: max_ratio,
+            archive_budget: None,
+        }
+    }
+
+    pub(crate) const fn from_scope(
+        scope: RatioScope,
+        max_ratio: Option<u64>,
+        archive_comp_bytes: u64,
+        prior_uncomp_bytes: u64,
+    ) -> Self {
+        match scope {
+            RatioScope::PerMember => Self::per_member(max_ratio),
+            RatioScope::Archive => match max_ratio {
+                Some(max_ratio) => Self {
+                    member_max_ratio: Some(archive_member_sanity_ceiling(max_ratio)),
+                    archive_budget: Some(ArchiveRatioBudget {
+                        max_ratio,
+                        archive_comp_bytes,
+                        prior_uncomp_bytes,
+                    }),
+                },
+                None => Self::per_member(None),
+            },
+        }
+    }
+}
+
 pub(crate) fn verify_payload(
+    payload: impl BufRead,
+    member: PayloadPlan,
+    budget: ResourceBudget,
+    remaining_total: u64,
+    writer: &mut impl Write,
+) -> Result<(u64, u32, [u8; 32]), Finding> {
+    verify_payload_with_ratio(
+        payload,
+        member,
+        budget,
+        PayloadRatioPolicy::per_member(budget.max_ratio),
+        remaining_total,
+        writer,
+    )
+}
+
+pub(crate) fn verify_payload_with_ratio(
     mut payload: impl BufRead,
     member: PayloadPlan,
     budget: ResourceBudget,
+    ratio_policy: PayloadRatioPolicy,
     remaining_total: u64,
     writer: &mut impl Write,
 ) -> Result<(u64, u32, [u8; 32]), Finding> {
@@ -351,14 +414,37 @@ pub(crate) fn verify_payload(
                 "actual bytes exceeded the remaining archive cap",
             ));
         }
-        if let Some(max_ratio) = budget.max_ratio
+        if let Some(max_ratio) = ratio_policy.member_max_ratio
             && ratio_exceeds(actual_bytes, member.compressed_size, max_ratio)
+        {
+            let detail = if ratio_policy.archive_budget.is_some() {
+                format!(
+                    "actual {}:{} exceeded per-member sanity ceiling {max_ratio}:1",
+                    actual_bytes, member.compressed_size
+                )
+            } else {
+                format!(
+                    "actual {}:{} exceeded {max_ratio}:1",
+                    actual_bytes, member.compressed_size
+                )
+            };
+            return Err(Finding::error(FindingCode::QuotaRatio, detail));
+        }
+        if let Some(archive_budget) = ratio_policy.archive_budget
+            && archive_ratio_exceeds(
+                archive_budget.prior_uncomp_bytes,
+                actual_bytes,
+                archive_budget.archive_comp_bytes,
+                archive_budget.max_ratio,
+            )
         {
             return Err(Finding::error(
                 FindingCode::QuotaRatio,
                 format!(
-                    "actual {}:{} exceeded {max_ratio}:1",
-                    actual_bytes, member.compressed_size
+                    "actual archive total {}:{} exceeded {}:1",
+                    u128::from(archive_budget.prior_uncomp_bytes) + u128::from(actual_bytes),
+                    archive_budget.archive_comp_bytes,
+                    archive_budget.max_ratio
                 ),
             ));
         }

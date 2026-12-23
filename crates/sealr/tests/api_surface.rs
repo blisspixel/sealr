@@ -23,38 +23,39 @@ use sealr::wheel::{
     parse_wheel_filename, realize_identity,
 };
 use sealr::{
-    AdmissionStatus, ApplyOptions, ArchiveFormat, ArchiveIR, ArchiveSelection, ByteRange,
-    CanonicalEvidence, CompiledControls, DigestHex, Durability, EffectStatus, EnvMeta, Finding,
-    FindingCode, InterpretationStatus, IrMember, JailedName, LinuxWorker, MAX_RETENTION_PATH_BYTES,
-    MAX_RETENTION_PATHS, MAX_RETENTION_TOTAL_PATH_BYTES, MaterializationMeta, MemberKind,
-    MemberReadError, MemberReadErrorKind, MemberView, Outcome, POLICY_FORMAT_SEVENZ_COPY,
-    POLICY_FORMAT_TAR_BZIP2_USTAR, POLICY_FORMAT_TAR_GNU_LONGNAME,
+    ARCHIVE_RATIO_MEMBER_CEILING, AdmissionStatus, ApplyOptions, ArchiveFormat, ArchiveIR,
+    ArchiveSelection, ByteRange, CanonicalEvidence, CompiledControls, DigestHex, Durability,
+    EffectStatus, EnvMeta, Finding, FindingCode, InterpretationStatus, IrMember, JailedName,
+    LinuxWorker, MAX_RETENTION_PATH_BYTES, MAX_RETENTION_PATHS, MAX_RETENTION_TOTAL_PATH_BYTES,
+    MaterializationMeta, MemberKind, MemberReadError, MemberReadErrorKind, MemberView, Outcome,
+    POLICY_FORMAT_SEVENZ_COPY, POLICY_FORMAT_TAR_BZIP2_USTAR, POLICY_FORMAT_TAR_GNU_LONGNAME,
     POLICY_FORMAT_TAR_GZIP_GNU_LONGNAME, POLICY_FORMAT_TAR_GZIP_PAX, POLICY_FORMAT_TAR_GZIP_USTAR,
     POLICY_FORMAT_TAR_PAX, POLICY_FORMAT_TAR_USTAR, POLICY_FORMAT_TAR_XZ_USTAR,
     POLICY_FORMAT_TAR_ZSTD_USTAR, POLICY_FORMAT_ZIP, POLICY_FORMAT_ZIP64,
     PORTABLE_NAME_MAX_COMPONENT_UTF8_BYTES, PORTABLE_NAME_MAX_COMPONENT_UTF16_UNITS, Policy,
-    PolicyDocument, PolicyDocumentV12, PolicyMeta, Receipt, Request, ResourceBudget, RetentionPlan,
-    RetentionPlanError, RetentionPlanErrorKind, RetentionStatus, SEVENZ_COPY_PORTABLE_V1,
-    STAGE_RETENTION_SCHEMA, STAGE_WITNESS_SCHEMA, SevenZInterpretationProfile, Severity,
-    SnapshotKind, Source, SourceDigest, SourceMeta, StageRetention, StageWitnessRecord,
-    StoppingPhase, SupervisionError, SupervisionErrorKind, TAR_BZIP2_USTAR_PORTABLE_V1,
-    TAR_GNU_LONGNAME_PORTABLE_V1, TAR_GZIP_GNU_LONGNAME_PORTABLE_V1, TAR_GZIP_PAX_PORTABLE_V1,
-    TAR_GZIP_USTAR_PORTABLE_V1, TAR_PAX_PORTABLE_V1, TAR_USTAR_PORTABLE_V1,
-    TAR_XZ_USTAR_PORTABLE_V1, TAR_ZSTD_USTAR_PORTABLE_V1, TREE_ENCODING_ID, TREE_ENCODING_V2_ID,
-    TREE_ENCODING_V3_ID, TREE_ENCODING_V4_ID, TREE_ENCODING_V5_ID, TREE_ENCODING_V6_ID,
-    TREE_ENCODING_V7_ID, TREE_ENCODING_V8_ID, TREE_ENCODING_V9_ID, TREE_ENCODING_V10_ID,
-    TREE_ENCODING_V11_ID, TREE_ENCODING_V12_ID, TarBzip2InterpretationProfile,
-    TarGnuLongNameInterpretationProfile, TarGzipInterpretationProfile, TarInterpretationProfile,
-    TarPaxInterpretationProfile, TarXzInterpretationProfile, TarZstdInterpretationProfile,
-    ToolMeta, TreeRoot, ValidatedPolicy, Verdict, VerificationStatus, VerifiedArchive, View,
-    ViewCompleteness, WINDOWS_FILE_ID_SCHEMA, WindowsMaterializationEvidence, ZIP_PORTABLE_UTF8_V1,
-    ZIP_STRICT_ASCII_V1, ZIP_STRICT_ASCII_V2, ZIP_WHEEL_UTF8_V1, ZIP64_STRICT_ASCII_V1,
-    ZipInterpretationProfile, apply, apply_supervised, apply_with_options, content_root,
-    encode_sevenz_layout, encode_tar_bzip2_layout, encode_tar_gnu_longname_layout,
-    encode_tar_gzip_gnu_longname_layout, encode_tar_gzip_layout, encode_tar_gzip_pax_layout,
-    encode_tar_layout, encode_tar_pax_layout, encode_tar_xz_layout, encode_tar_zstd_layout,
-    encode_zip64_layout, hex_sha256, inspect_supervised, jail_name, jail_relative, join_under_dest,
-    layout_root, ratio_exceeds, read_stage_retention, recover_abandoned_stage,
+    PolicyDocument, PolicyDocumentV12, PolicyDocumentV13, PolicyMeta, RatioScope, Receipt, Request,
+    ResourceBudget, RetentionPlan, RetentionPlanError, RetentionPlanErrorKind, RetentionStatus,
+    SEVENZ_COPY_PORTABLE_V1, STAGE_RETENTION_SCHEMA, STAGE_WITNESS_SCHEMA,
+    SevenZInterpretationProfile, Severity, SnapshotKind, Source, SourceDigest, SourceMeta,
+    StageRetention, StageWitnessRecord, StoppingPhase, SupervisionError, SupervisionErrorKind,
+    TAR_BZIP2_USTAR_PORTABLE_V1, TAR_GNU_LONGNAME_PORTABLE_V1, TAR_GZIP_GNU_LONGNAME_PORTABLE_V1,
+    TAR_GZIP_PAX_PORTABLE_V1, TAR_GZIP_USTAR_PORTABLE_V1, TAR_PAX_PORTABLE_V1,
+    TAR_USTAR_PORTABLE_V1, TAR_XZ_USTAR_PORTABLE_V1, TAR_ZSTD_USTAR_PORTABLE_V1, TREE_ENCODING_ID,
+    TREE_ENCODING_V2_ID, TREE_ENCODING_V3_ID, TREE_ENCODING_V4_ID, TREE_ENCODING_V5_ID,
+    TREE_ENCODING_V6_ID, TREE_ENCODING_V7_ID, TREE_ENCODING_V8_ID, TREE_ENCODING_V9_ID,
+    TREE_ENCODING_V10_ID, TREE_ENCODING_V11_ID, TREE_ENCODING_V12_ID,
+    TarBzip2InterpretationProfile, TarGnuLongNameInterpretationProfile,
+    TarGzipInterpretationProfile, TarInterpretationProfile, TarPaxInterpretationProfile,
+    TarXzInterpretationProfile, TarZstdInterpretationProfile, ToolMeta, TreeRoot, ValidatedPolicy,
+    Verdict, VerificationStatus, VerifiedArchive, View, ViewCompleteness, WINDOWS_FILE_ID_SCHEMA,
+    WindowsMaterializationEvidence, ZIP_PORTABLE_UTF8_V1, ZIP_STRICT_ASCII_V1, ZIP_STRICT_ASCII_V2,
+    ZIP_WHEEL_UTF8_V1, ZIP64_STRICT_ASCII_V1, ZipInterpretationProfile, apply, apply_supervised,
+    apply_with_options, content_root, encode_sevenz_layout, encode_tar_bzip2_layout,
+    encode_tar_gnu_longname_layout, encode_tar_gzip_gnu_longname_layout, encode_tar_gzip_layout,
+    encode_tar_gzip_pax_layout, encode_tar_layout, encode_tar_pax_layout, encode_tar_xz_layout,
+    encode_tar_zstd_layout, encode_zip64_layout, hex_sha256, inspect_supervised, jail_name,
+    jail_relative, join_under_dest, layout_root, ratio_exceeds, read_stage_retention,
+    recover_abandoned_stage,
 };
 
 #[test]
@@ -94,6 +95,20 @@ fn the_core_operation_signatures_are_pinned() {
     let _: fn(&mut PolicyDocumentV12, Durability) = PolicyDocumentV12::set_durability;
     let _: fn(PolicyDocumentV12, Durability) -> PolicyDocumentV12 =
         PolicyDocumentV12::with_durability;
+    let _: fn() -> Policy = Policy::default_v13;
+    let _: fn(&Policy) -> RatioScope = Policy::ratio_scope;
+    let _: fn(&mut Policy, RatioScope) = Policy::set_ratio_scope;
+    let _: fn(Policy, RatioScope) -> Policy = Policy::with_ratio_scope;
+    let _: fn(&CompiledControls) -> RatioScope = CompiledControls::ratio_scope;
+    let _: fn(&PolicyDocumentV13) -> Durability = PolicyDocumentV13::durability;
+    let _: fn(&mut PolicyDocumentV13, Durability) = PolicyDocumentV13::set_durability;
+    let _: fn(PolicyDocumentV13, Durability) -> PolicyDocumentV13 =
+        PolicyDocumentV13::with_durability;
+    let _: fn(&PolicyDocumentV13) -> RatioScope = PolicyDocumentV13::ratio_scope;
+    let _: fn(&mut PolicyDocumentV13, RatioScope) = PolicyDocumentV13::set_ratio_scope;
+    let _: fn(PolicyDocumentV13, RatioScope) -> PolicyDocumentV13 =
+        PolicyDocumentV13::with_ratio_scope;
+    let _ = ARCHIVE_RATIO_MEMBER_CEILING;
 }
 
 #[test]

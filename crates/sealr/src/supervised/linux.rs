@@ -26,6 +26,7 @@ use crate::materialize::MaterializationMeta;
 use crate::outcome::{
     AdmissionStatus, EffectStatus, SemanticAxes, SourceDigest, VerificationStatus,
 };
+use crate::policy::RatioScope;
 use crate::semantic_record::worker_runtime::{
     self, MemberReadAuthority, MemberReadEvidence, OperationKind,
 };
@@ -95,6 +96,14 @@ pub(super) fn apply(
     profile: ZipInterpretationProfile,
     worker: &LinuxWorker,
 ) -> Result<crate::Outcome, SupervisionError> {
+    if let Ok(controls) = request.policy.compile_for_format(profile.policy_format())
+        && controls.ratio_scope() == RatioScope::Archive
+    {
+        return Err(SupervisionError::new(
+            SupervisionErrorKind::IsolationUnavailable,
+            "supervised worker v2 does not support archive-level ratio budgets; use in-process apply_with_options or per-member ratio scope",
+        ));
+    }
     let Request {
         source,
         policy,

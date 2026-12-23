@@ -14,13 +14,13 @@ pwsh -NoProfile -File scripts/generate_tcb_report.ps1
 
 | Measurement | Value |
 |---|---|
-| Runtime Rust lines (crates/sealr/src) | 47975 |
-| In-crate test lines | 20687 |
+| Runtime Rust lines (crates/sealr/src) | 48557 |
+| In-crate test lines | 20859 |
 | `unsafe` uses in runtime code | 57 |
 | `unsafe` uses in test code | 13 |
 | `extern "C"` blocks in runtime code | 1 |
 | Panic sites in runtime code (`.unwrap(`, `.expect(`, `panic!(`, `unreachable!(`) | 317 |
-| Panic sites in test code | 1472 |
+| Panic sites in test code | 1498 |
 
 ## Unsafe code
 
@@ -37,7 +37,7 @@ The parsing, verification, and identity path — every module that interprets un
 
 | Pattern | Runtime | Test |
 |---|---|---|
-| `.unwrap(` | 150 | 1309 |
+| `.unwrap(` | 150 | 1335 |
 | `.expect(` | 138 | 109 |
 | `panic!(` | 17 | 51 |
 | `unreachable!(` | 12 | 3 |
@@ -79,7 +79,7 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 
 | File | Runtime lines | Test lines | Runtime `unsafe` | Runtime panic sites |
 |---|---|---|---|---|
-| `crates/sealr/src/apply.rs` | 5801 | 2783 | 0 | 53 |
+| `crates/sealr/src/apply.rs` | 5925 | 2784 | 0 | 53 |
 | `crates/sealr/src/bzip2.rs` | 892 | 205 | 0 | 3 |
 | `crates/sealr/src/canonical_json.rs` | 175 | 133 | 0 | 0 |
 | `crates/sealr/src/covering.rs` | 3190 | 1084 | 0 | 11 |
@@ -91,17 +91,17 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/interval.rs` | 352 | 90 | 0 | 1 |
 | `crates/sealr/src/ir.rs` | 3492 | 281 | 0 | 16 |
 | `crates/sealr/src/jail.rs` | 375 | 185 | 0 | 4 |
-| `crates/sealr/src/lib.rs` | 233 | 0 | 0 | 0 |
-| `crates/sealr/src/materialize.rs` | 2661 | 1506 | 0 | 0 |
+| `crates/sealr/src/lib.rs` | 234 | 0 | 0 | 0 |
+| `crates/sealr/src/materialize.rs` | 2673 | 1506 | 0 | 0 |
 | `crates/sealr/src/materialize/apple.rs` | 33 | 39 | 3 | 0 |
 | `crates/sealr/src/materialize/windows.rs` | 961 | 69 | 41 | 8 |
 | `crates/sealr/src/outcome.rs` | 265 | 78 | 0 | 0 |
 | `crates/sealr/src/phase_trace.rs` | 144 | 76 | 0 | 0 |
-| `crates/sealr/src/policy.rs` | 1175 | 894 | 0 | 1 |
+| `crates/sealr/src/policy.rs` | 1424 | 1045 | 0 | 1 |
 | `crates/sealr/src/quota.rs` | 82 | 51 | 0 | 0 |
-| `crates/sealr/src/ratio.rs` | 201 | 142 | 0 | 0 |
+| `crates/sealr/src/ratio.rs` | 273 | 162 | 0 | 0 |
 | `crates/sealr/src/semantic_record.rs` | 4711 | 4032 | 0 | 45 |
-| `crates/sealr/src/semantic_record/executor.rs` | 498 | 0 | 0 | 0 |
+| `crates/sealr/src/semantic_record/executor.rs` | 501 | 0 | 0 | 0 |
 | `crates/sealr/src/semantic_record/member_read.rs` | 383 | 0 | 0 | 0 |
 | `crates/sealr/src/semantic_record/peak_live.rs` | 0 | 491 | 0 | 0 |
 | `crates/sealr/src/semantic_record/retained_content.rs` | 382 | 0 | 0 | 0 |
@@ -111,13 +111,13 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/snapshot.rs` | 1461 | 664 | 0 | 8 |
 | `crates/sealr/src/stage_witness.rs` | 221 | 151 | 0 | 0 |
 | `crates/sealr/src/supervised.rs` | 642 | 0 | 0 | 5 |
-| `crates/sealr/src/supervised/linux.rs` | 1693 | 0 | 4 | 4 |
+| `crates/sealr/src/supervised/linux.rs` | 1702 | 0 | 4 | 4 |
 | `crates/sealr/src/supervised/linux/materialize.rs` | 320 | 0 | 0 | 0 |
 | `crates/sealr/src/tar.rs` | 667 | 383 | 0 | 7 |
 | `crates/sealr/src/tar_gnu.rs` | 866 | 294 | 0 | 9 |
 | `crates/sealr/src/tar_pax.rs` | 1017 | 442 | 0 | 10 |
-| `crates/sealr/src/verification.rs` | 456 | 0 | 0 | 1 |
-| `crates/sealr/src/verified.rs` | 820 | 568 | 0 | 1 |
+| `crates/sealr/src/verification.rs` | 542 | 0 | 0 | 1 |
+| `crates/sealr/src/verified.rs` | 846 | 568 | 0 | 1 |
 | `crates/sealr/src/wheel/evaluate.rs` | 1081 | 700 | 0 | 2 |
 | `crates/sealr/src/wheel/identity.rs` | 278 | 0 | 0 | 1 |
 | `crates/sealr/src/wheel/mod.rs` | 33 | 0 | 0 | 0 |

@@ -23,7 +23,7 @@ use std::os::windows::io::AsRawHandle;
 
 use crate::findings::{Finding, FindingCode};
 use crate::policy::{Durability, ResourceBudget};
-use crate::verification::{PayloadPlan, verify_payload};
+use crate::verification::{PayloadPlan, PayloadRatioPolicy, verify_payload_with_ratio};
 
 #[cfg(target_os = "macos")]
 mod apple;
@@ -2065,27 +2065,39 @@ fn ensure_stage_name_matches_root(
     Ok(())
 }
 
+pub(crate) struct MemberFileTarget<'a> {
+    pub(crate) file: CapFile,
+    pub(crate) sync: bool,
+    pub(crate) capture: Option<&'a mut Vec<u8>>,
+}
+
 pub(crate) fn process_member_to_file(
     payload: impl BufRead,
     member: PayloadPlan,
     budget: ResourceBudget,
+    ratio_policy: PayloadRatioPolicy,
     remaining_total: u64,
-    member_sync: bool,
-    capture: Option<&mut Vec<u8>>,
-    mut file: CapFile,
+    mut target: MemberFileTarget<'_>,
 ) -> Result<(u64, u32, [u8; 32]), Finding> {
     let result = {
         let mut writer = RetainingWriter {
-            primary: &mut file,
-            capture,
+            primary: &mut target.file,
+            capture: target.capture,
         };
-        verify_payload(payload, member, budget, remaining_total, &mut writer)?
+        verify_payload_with_ratio(
+            payload,
+            member,
+            budget,
+            ratio_policy,
+            remaining_total,
+            &mut writer,
+        )?
     };
-    file.flush().map_err(|error| {
+    target.file.flush().map_err(|error| {
         Finding::error(FindingCode::MaterializeIo, format!("flush member: {error}"))
     })?;
-    if member_sync {
-        file.sync_all().map_err(|error| {
+    if target.sync {
+        target.file.sync_all().map_err(|error| {
             Finding::error(FindingCode::MaterializeIo, format!("sync member: {error}"))
         })?;
     }

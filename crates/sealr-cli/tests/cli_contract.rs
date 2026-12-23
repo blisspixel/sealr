@@ -2717,3 +2717,155 @@ fn missing_or_unsafe_temp_dir_names_temporary_directory_and_env_hint() {
         assert!(!detail.contains("destination parent"), "{detail}");
     }
 }
+
+#[test]
+fn v13_policy_file_enables_archive_ratio_budget_and_admits_high_ratio_member() {
+    let run = RunDirectory::create("policy-v13-archive-ratio");
+    let archive = run.path.join("wheel-like.whl");
+
+    let zero_payload = vec![0_u8; 32 * 1024];
+    // Raw Deflate stream encoding 32 KiB of 0x00 (46 bytes; 712:1 ratio, between 100:1 and 1,032:1).
+    let zero_comp: [u8; 46] = [
+        0xed, 0xc1, 0x01, 0x01, 0x00, 0x00, 0x00, 0x80, 0x90, 0xfe, 0xaf, 0xee, 0x08, 0x0a, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x18,
+    ];
+    assert!((zero_payload.len() as u64) > 100 * (zero_comp.len() as u64));
+
+    let mut dense = Vec::with_capacity(48 * 1024);
+    let mut state = 0x9e37_79b9_7f4a_7c15_u64;
+    for _ in 0..(48 * 1024) {
+        state = state.wrapping_mul(6364136223846793005).wrapping_add(1);
+        dense.push((state >> 56) as u8);
+    }
+
+    let zip_bytes = build_custom_zip(&[
+        CustomZipEntry {
+            name: "pkg/padded.so",
+            method: 8,
+            compressed: &zero_comp,
+            uncompressed_len: zero_payload.len() as u32,
+            crc_source: &zero_payload,
+        },
+        CustomZipEntry {
+            name: "pkg/dense.bin",
+            method: 0,
+            compressed: &dense,
+            uncompressed_len: dense.len() as u32,
+            crc_source: &dense,
+        },
+    ]);
+    fs::write(&archive, &zip_bytes).unwrap();
+
+    // Default policy still refuses the high-ratio member with quota.ratio.
+    let default_out = sealr(&[&archive]);
+    assert_eq!(default_out.status.code(), Some(2));
+    let default_view = json(&default_out.stdout, "default ratio view");
+    assert_eq!(default_view["findings"][0]["code"], "quota.ratio");
+
+    // Policy v13 with archive_ratio_budget: true admits it and materializes.
+    let policy_path = run.path.join("v13-archive.json");
+    let v13_policy = sealr::Policy::default_v13().with_ratio_scope(sealr::RatioScope::Archive);
+    fs::write(&policy_path, serde_json::to_vec(&v13_policy).unwrap()).unwrap();
+
+    let dest = run.path.join("out");
+    let v13_out = sealr(&[
+        &archive,
+        Path::new("--policy"),
+        &policy_path,
+        Path::new("--dest"),
+        &dest,
+    ]);
+    assert_eq!(
+        v13_out.status.code(),
+        Some(0),
+        "stdout={} stderr={}",
+        String::from_utf8_lossy(&v13_out.stdout),
+        String::from_utf8_lossy(&v13_out.stderr)
+    );
+    let view = json(&v13_out.stdout, "v13 ratio view");
+    assert_eq!(view["verdict"], "allowed");
+    assert_eq!(view["wrote"], true);
+    assert_eq!(view["policy"]["id"], "sealr:policy/default/v13");
+    assert_eq!(fs::read(dest.join("pkg/padded.so")).unwrap(), zero_payload);
+    assert_eq!(fs::read(dest.join("pkg/dense.bin")).unwrap(), dense);
+}
+
+struct CustomZipEntry<'a> {
+    name: &'a str,
+    method: u16,
+    compressed: &'a [u8],
+    uncompressed_len: u32,
+    crc_source: &'a [u8],
+}
+
+fn build_custom_zip(entries: &[CustomZipEntry<'_>]) -> Vec<u8> {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = u32::MAX;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320 & (0_u32.wrapping_sub(crc & 1)));
+            }
+        }
+        !crc
+    }
+
+    let mut out = Vec::new();
+    let mut cd = Vec::new();
+    for entry in entries {
+        let offset = u32::try_from(out.len()).unwrap();
+        let name_bytes = entry.name.as_bytes();
+        let name_len = u16::try_from(name_bytes.len()).unwrap();
+        let comp_len = u32::try_from(entry.compressed.len()).unwrap();
+        let crc = crc32(entry.crc_source);
+
+        out.extend_from_slice(&0x0403_4b50_u32.to_le_bytes());
+        out.extend_from_slice(&20_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&entry.method.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(&crc.to_le_bytes());
+        out.extend_from_slice(&comp_len.to_le_bytes());
+        out.extend_from_slice(&entry.uncompressed_len.to_le_bytes());
+        out.extend_from_slice(&name_len.to_le_bytes());
+        out.extend_from_slice(&0_u16.to_le_bytes());
+        out.extend_from_slice(name_bytes);
+        out.extend_from_slice(entry.compressed);
+
+        cd.extend_from_slice(&0x0201_4b50_u32.to_le_bytes());
+        cd.extend_from_slice(&20_u16.to_le_bytes());
+        cd.extend_from_slice(&20_u16.to_le_bytes());
+        cd.extend_from_slice(&0_u16.to_le_bytes());
+        cd.extend_from_slice(&entry.method.to_le_bytes());
+        cd.extend_from_slice(&0_u16.to_le_bytes());
+        cd.extend_from_slice(&0_u16.to_le_bytes());
+        cd.extend_from_slice(&crc.to_le_bytes());
+        cd.extend_from_slice(&comp_len.to_le_bytes());
+        cd.extend_from_slice(&entry.uncompressed_len.to_le_bytes());
+        cd.extend_from_slice(&name_len.to_le_bytes());
+        cd.extend_from_slice(&0_u16.to_le_bytes());
+        cd.extend_from_slice(&0_u16.to_le_bytes());
+        cd.extend_from_slice(&0_u16.to_le_bytes());
+        cd.extend_from_slice(&0_u16.to_le_bytes());
+        cd.extend_from_slice(&0_u32.to_le_bytes());
+        cd.extend_from_slice(&offset.to_le_bytes());
+        cd.extend_from_slice(name_bytes);
+    }
+    let cd_offset = u32::try_from(out.len()).unwrap();
+    let cd_size = u32::try_from(cd.len()).unwrap();
+    let count = u16::try_from(entries.len()).unwrap();
+    out.extend_from_slice(&cd);
+
+    out.extend_from_slice(&0x0605_4b50_u32.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&count.to_le_bytes());
+    out.extend_from_slice(&cd_size.to_le_bytes());
+    out.extend_from_slice(&cd_offset.to_le_bytes());
+    out.extend_from_slice(&0_u16.to_le_bytes());
+    out
+}

@@ -12,10 +12,10 @@ use super::{
 };
 use crate::findings::{Finding, FindingCode};
 use crate::ir::{IrMember, MemberKind};
-use crate::materialize::{StageWriteRoot, process_member_to_file};
+use crate::materialize::{MemberFileTarget, StageWriteRoot, process_member_to_file};
 use crate::quota::{QuotaError, QuotaState};
 use crate::snapshot::SourceSnapshot;
-use crate::verification::{PayloadPlan, verify_payload};
+use crate::verification::{PayloadPlan, PayloadRatioPolicy, verify_payload};
 use crate::verified::{RetentionBuild, RetentionEntry};
 use crate::zip;
 
@@ -286,10 +286,13 @@ fn execute_completion(
                     payload,
                     PayloadPlan::from_ir(member),
                     planning.record.binding.budget,
+                    PayloadRatioPolicy::per_member(planning.record.binding.budget.max_ratio),
                     actual_total.remaining(),
-                    planning.record.binding.member_sync,
-                    capture.as_mut(),
-                    file,
+                    MemberFileTarget {
+                        file,
+                        sync: planning.record.binding.member_sync,
+                        capture: capture.as_mut(),
+                    },
                 )
             })
         } else {
