@@ -696,6 +696,17 @@ name = "sealr-worker-protocol"
 version = "0.1.0-alpha.20"
 
 [[package]]
+name = "sealr-zip32-differential-oracle"
+version = "0.1.0-alpha.20"
+dependencies = [
+ "sealr",
+ "serde",
+ "serde_json",
+ "sha2",
+ "zip",
+]
+
+[[package]]
 name = "serde"
 version = "1.0.230"
 source = "registry+https://github.com/rust-lang/crates.io-index"

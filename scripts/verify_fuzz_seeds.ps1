@@ -33,6 +33,10 @@ $sevenzManifestPath = Join-Path $workspace 'fuzz/sevenz-seed-manifest.json'
 $sevenzManifest = Get-Content -Raw -LiteralPath $sevenzManifestPath | ConvertFrom-Json
 $zip64ManifestPath = Join-Path $workspace 'fuzz/zip64-seed-manifest.json'
 $zip64Manifest = Get-Content -Raw -LiteralPath $zip64ManifestPath | ConvertFrom-Json
+$zip32StrictManifestPath = Join-Path $workspace 'fuzz/zip32-strict-ascii-v1-seed-manifest.json'
+$zip32StrictManifest = Get-Content -Raw -LiteralPath $zip32StrictManifestPath | ConvertFrom-Json
+$zip32Utf8ManifestPath = Join-Path $workspace 'fuzz/zip32-portable-utf8-v1-seed-manifest.json'
+$zip32Utf8Manifest = Get-Content -Raw -LiteralPath $zip32Utf8ManifestPath | ConvertFrom-Json
 
 if ($manifest.schema -ne 'sealr.fuzz-seeds.v1' -or
     $manifest.target -ne 'protocol_decoders' -or
@@ -140,6 +144,20 @@ if ($zip64Manifest.schema -ne 'sealr.zip64-fuzz-seeds.v1' -or
     $zip64Manifest.libfuzzerSysVersion -ne '0.4.13') {
     throw 'ZIP64 fuzz manifest identity or pinned tools changed unexpectedly'
 }
+if ($zip32StrictManifest.schema -ne 'sealr.zip32-strict-ascii-v1-fuzz-seeds.v1' -or
+    $zip32StrictManifest.target -ne 'zip32_strict_ascii_v1' -or
+    $zip32StrictManifest.toolchain -ne 'nightly-2026-10-31' -or
+    $zip32StrictManifest.cargoFuzzVersion -ne '0.13.2' -or
+    $zip32StrictManifest.libfuzzerSysVersion -ne '0.4.13') {
+    throw 'Strict ASCII ZIP32 fuzz manifest identity or pinned tools changed unexpectedly'
+}
+if ($zip32Utf8Manifest.schema -ne 'sealr.zip32-portable-utf8-v1-fuzz-seeds.v1' -or
+    $zip32Utf8Manifest.target -ne 'zip32_portable_utf8_v1' -or
+    $zip32Utf8Manifest.toolchain -ne 'nightly-2026-10-31' -or
+    $zip32Utf8Manifest.cargoFuzzVersion -ne '0.13.2' -or
+    $zip32Utf8Manifest.libfuzzerSysVersion -ne '0.4.13') {
+    throw 'Portable UTF-8 ZIP32 fuzz manifest identity or pinned tools changed unexpectedly'
+}
 
 $expectedBounds = [ordered]@{
     maxInputBytes = 4194304
@@ -227,6 +245,12 @@ foreach ($name in $expectedZip64Bounds.Keys) {
     if ($zip64Manifest.bounds.$name -ne $expectedZip64Bounds[$name]) {
         throw "ZIP64 fuzz bound $name changed unexpectedly"
     }
+    if ($zip32StrictManifest.bounds.$name -ne $expectedZip64Bounds[$name]) {
+        throw "Strict ASCII ZIP32 fuzz bound $name changed unexpectedly"
+    }
+    if ($zip32Utf8Manifest.bounds.$name -ne $expectedZip64Bounds[$name]) {
+        throw "Portable UTF-8 ZIP32 fuzz bound $name changed unexpectedly"
+    }
 }
 if ($manifest.failureArtifact.directoryName -ne 'sealr-fuzz-artifacts' -or
     $manifest.failureArtifact.uploadOn -ne 'failure' -or
@@ -297,6 +321,16 @@ if ($zip64Manifest.failureArtifact.directoryName -ne 'sealr-zip64-fuzz-artifacts
     $zip64Manifest.failureArtifact.uploadOn -ne 'failure' -or
     $zip64Manifest.failureArtifact.retentionDays -ne 7) {
     throw 'ZIP64 fuzz failure artifact policy changed unexpectedly'
+}
+if ($zip32StrictManifest.failureArtifact.directoryName -ne 'sealr-zip32-strict-ascii-v1-fuzz-artifacts' -or
+    $zip32StrictManifest.failureArtifact.uploadOn -ne 'failure' -or
+    $zip32StrictManifest.failureArtifact.retentionDays -ne 7) {
+    throw 'Strict ASCII ZIP32 fuzz failure artifact policy changed unexpectedly'
+}
+if ($zip32Utf8Manifest.failureArtifact.directoryName -ne 'sealr-zip32-portable-utf8-v1-fuzz-artifacts' -or
+    $zip32Utf8Manifest.failureArtifact.uploadOn -ne 'failure' -or
+    $zip32Utf8Manifest.failureArtifact.retentionDays -ne 7) {
+    throw 'Portable UTF-8 ZIP32 fuzz failure artifact policy changed unexpectedly'
 }
 
 function Assert-ManifestFile {
@@ -1114,6 +1148,14 @@ Assert-ManifestFile -Entry $zip64Manifest.dictionary
 foreach ($seed in $zip64Manifest.seeds) {
     Assert-ManifestFile -Entry $seed
 }
+Assert-ManifestFile -Entry $zip32StrictManifest.dictionary
+foreach ($seed in $zip32StrictManifest.seeds) {
+    Assert-ManifestFile -Entry $seed
+}
+Assert-ManifestFile -Entry $zip32Utf8Manifest.dictionary
+foreach ($seed in $zip32Utf8Manifest.seeds) {
+    Assert-ManifestFile -Entry $seed
+}
 
 @(
     $manifest.dictionary,
@@ -1129,7 +1171,9 @@ foreach ($seed in $zip64Manifest.seeds) {
     $tarXzManifest.dictionary,
     $tarBzip2Manifest.dictionary,
     $sevenzManifest.dictionary,
-    $zip64Manifest.dictionary
+    $zip64Manifest.dictionary,
+    $zip32StrictManifest.dictionary,
+    $zip32Utf8Manifest.dictionary
 ) | ForEach-Object { Assert-LibFuzzerDictionary -Entry $_ }
 
 foreach ($invalidDictionary in @(
@@ -1308,6 +1352,28 @@ $declaredZip64Seeds = @($zip64Manifest.seeds.path | Sort-Object)
 if ($actualZip64Seeds.Count -ne $declaredZip64Seeds.Count -or
     @(Compare-Object $actualZip64Seeds $declaredZip64Seeds).Count -ne 0) {
     throw 'ZIP64 fuzz corpus and seed manifest contain different paths'
+}
+$zip32StrictCorpusRoot = Join-Path $workspace 'fuzz/corpus/zip32_strict_ascii_v1'
+$actualZip32StrictSeeds = @(
+    Get-ChildItem -LiteralPath $zip32StrictCorpusRoot -File |
+        ForEach-Object { [IO.Path]::GetRelativePath($workspace, $_.FullName).Replace('\', '/') } |
+        Sort-Object
+)
+$declaredZip32StrictSeeds = @($zip32StrictManifest.seeds.path | Sort-Object)
+if ($actualZip32StrictSeeds.Count -ne $declaredZip32StrictSeeds.Count -or
+    @(Compare-Object $actualZip32StrictSeeds $declaredZip32StrictSeeds).Count -ne 0) {
+    throw 'Strict ASCII ZIP32 fuzz corpus and seed manifest contain different paths'
+}
+$zip32Utf8CorpusRoot = Join-Path $workspace 'fuzz/corpus/zip32_portable_utf8_v1'
+$actualZip32Utf8Seeds = @(
+    Get-ChildItem -LiteralPath $zip32Utf8CorpusRoot -File |
+        ForEach-Object { [IO.Path]::GetRelativePath($workspace, $_.FullName).Replace('\', '/') } |
+        Sort-Object
+)
+$declaredZip32Utf8Seeds = @($zip32Utf8Manifest.seeds.path | Sort-Object)
+if ($actualZip32Utf8Seeds.Count -ne $declaredZip32Utf8Seeds.Count -or
+    @(Compare-Object $actualZip32Utf8Seeds $declaredZip32Utf8Seeds).Count -ne 0) {
+    throw 'Portable UTF-8 ZIP32 fuzz corpus and seed manifest contain different paths'
 }
 
 if ([string]$tarManifest.generator -cne 'scripts/generate_tar_fuzz_seeds.ps1') {
@@ -2032,6 +2098,122 @@ try {
         Remove-Item -LiteralPath $resolvedZip64GenerationRoot -Recurse -Force
     }
 }
+if ([string]$zip32StrictManifest.generator -cne 'fuzz/generate_zip32_strict_ascii_v1_fuzz_seeds.ps1') {
+    throw 'Strict ASCII ZIP32 fuzz seed generator path changed unexpectedly'
+}
+$generatedZip32StrictSeeds = @(
+    $zip32StrictManifest.seeds | Where-Object { $_.generated -is [bool] -and $_.generated }
+)
+if ($generatedZip32StrictSeeds.Count -ne 13 -or
+    @($zip32StrictManifest.seeds | Where-Object { $_.generated -isnot [bool] }).Count -ne 0 -or
+    @($zip32StrictManifest.seeds | Where-Object { $_.generated -is [bool] -and -not $_.generated }).Count -ne 0) {
+    throw 'Strict ASCII ZIP32 fuzz seeds must classify exactly 13 generated entries'
+}
+$zip32StrictGenerator = Join-Path $workspace ([string]$zip32StrictManifest.generator)
+$zip32StrictGenerationRoot = Join-Path (
+    [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd(
+        [IO.Path]::DirectorySeparatorChar,
+        [IO.Path]::AltDirectorySeparatorChar
+    )
+) ("sealr-zip32-strict-ascii-v1-fuzz-seeds-{0}" -f [Guid]::NewGuid().ToString('N'))
+try {
+    & $zip32StrictGenerator -OutputDirectory $zip32StrictGenerationRoot
+    $actualGeneratedZip32StrictNames = @(
+        Get-ChildItem -LiteralPath $zip32StrictGenerationRoot -File |
+            ForEach-Object Name |
+            Sort-Object
+    )
+    $expectedGeneratedZip32StrictNames = @(
+        $generatedZip32StrictSeeds.path |
+            ForEach-Object { [IO.Path]::GetFileName([string]$_) } |
+            Sort-Object
+    )
+    if ($actualGeneratedZip32StrictNames.Count -ne $expectedGeneratedZip32StrictNames.Count -or
+        @(Compare-Object $actualGeneratedZip32StrictNames $expectedGeneratedZip32StrictNames).Count -ne 0) {
+        throw 'Strict ASCII ZIP32 fuzz seed generator produced a different exact file set'
+    }
+    foreach ($entry in $generatedZip32StrictSeeds) {
+        $generatedPath = Join-Path $zip32StrictGenerationRoot ([IO.Path]::GetFileName([string]$entry.path))
+        $generatedFile = Get-Item -LiteralPath $generatedPath
+        $generatedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $generatedPath).Hash.ToLowerInvariant()
+        if ($generatedFile.Length -ne $entry.bytes -or $generatedHash -cne [string]$entry.sha256) {
+            throw "Strict ASCII ZIP32 fuzz seed generator did not reproduce $($entry.path)"
+        }
+    }
+} finally {
+    if (Test-Path -LiteralPath $zip32StrictGenerationRoot) {
+        $resolvedZip32StrictGenerationRoot = [IO.Path]::GetFullPath($zip32StrictGenerationRoot)
+        $zip32StrictGenerationParent = [IO.Path]::GetDirectoryName($resolvedZip32StrictGenerationRoot)
+        $zip32StrictGenerationLeaf = [IO.Path]::GetFileName($resolvedZip32StrictGenerationRoot)
+        $expectedTemporaryParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd(
+            [IO.Path]::DirectorySeparatorChar,
+            [IO.Path]::AltDirectorySeparatorChar
+        )
+        if ($zip32StrictGenerationParent -cne $expectedTemporaryParent -or
+            $zip32StrictGenerationLeaf -notmatch '^sealr-zip32-strict-ascii-v1-fuzz-seeds-[0-9a-f]{32}$') {
+            throw "refusing to remove unexpected strict ASCII ZIP32 fuzz generation path: $resolvedZip32StrictGenerationRoot"
+        }
+        Remove-Item -LiteralPath $resolvedZip32StrictGenerationRoot -Recurse -Force
+    }
+}
+if ([string]$zip32Utf8Manifest.generator -cne 'fuzz/generate_zip32_portable_utf8_v1_fuzz_seeds.ps1') {
+    throw 'Portable UTF-8 ZIP32 fuzz seed generator path changed unexpectedly'
+}
+$generatedZip32Utf8Seeds = @(
+    $zip32Utf8Manifest.seeds | Where-Object { $_.generated -is [bool] -and $_.generated }
+)
+if ($generatedZip32Utf8Seeds.Count -ne 12 -or
+    @($zip32Utf8Manifest.seeds | Where-Object { $_.generated -isnot [bool] }).Count -ne 0 -or
+    @($zip32Utf8Manifest.seeds | Where-Object { $_.generated -is [bool] -and -not $_.generated }).Count -ne 0) {
+    throw 'Portable UTF-8 ZIP32 fuzz seeds must classify exactly 12 generated entries'
+}
+$zip32Utf8Generator = Join-Path $workspace ([string]$zip32Utf8Manifest.generator)
+$zip32Utf8GenerationRoot = Join-Path (
+    [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd(
+        [IO.Path]::DirectorySeparatorChar,
+        [IO.Path]::AltDirectorySeparatorChar
+    )
+) ("sealr-zip32-portable-utf8-v1-fuzz-seeds-{0}" -f [Guid]::NewGuid().ToString('N'))
+try {
+    & $zip32Utf8Generator -OutputDirectory $zip32Utf8GenerationRoot
+    $actualGeneratedZip32Utf8Names = @(
+        Get-ChildItem -LiteralPath $zip32Utf8GenerationRoot -File |
+            ForEach-Object Name |
+            Sort-Object
+    )
+    $expectedGeneratedZip32Utf8Names = @(
+        $generatedZip32Utf8Seeds.path |
+            ForEach-Object { [IO.Path]::GetFileName([string]$_) } |
+            Sort-Object
+    )
+    if ($actualGeneratedZip32Utf8Names.Count -ne $expectedGeneratedZip32Utf8Names.Count -or
+        @(Compare-Object $actualGeneratedZip32Utf8Names $expectedGeneratedZip32Utf8Names).Count -ne 0) {
+        throw 'Portable UTF-8 ZIP32 fuzz seed generator produced a different exact file set'
+    }
+    foreach ($entry in $generatedZip32Utf8Seeds) {
+        $generatedPath = Join-Path $zip32Utf8GenerationRoot ([IO.Path]::GetFileName([string]$entry.path))
+        $generatedFile = Get-Item -LiteralPath $generatedPath
+        $generatedHash = (Get-FileHash -Algorithm SHA256 -LiteralPath $generatedPath).Hash.ToLowerInvariant()
+        if ($generatedFile.Length -ne $entry.bytes -or $generatedHash -cne [string]$entry.sha256) {
+            throw "Portable UTF-8 ZIP32 fuzz seed generator did not reproduce $($entry.path)"
+        }
+    }
+} finally {
+    if (Test-Path -LiteralPath $zip32Utf8GenerationRoot) {
+        $resolvedZip32Utf8GenerationRoot = [IO.Path]::GetFullPath($zip32Utf8GenerationRoot)
+        $zip32Utf8GenerationParent = [IO.Path]::GetDirectoryName($resolvedZip32Utf8GenerationRoot)
+        $zip32Utf8GenerationLeaf = [IO.Path]::GetFileName($resolvedZip32Utf8GenerationRoot)
+        $expectedTemporaryParent = [IO.Path]::GetFullPath([IO.Path]::GetTempPath()).TrimEnd(
+            [IO.Path]::DirectorySeparatorChar,
+            [IO.Path]::AltDirectorySeparatorChar
+        )
+        if ($zip32Utf8GenerationParent -cne $expectedTemporaryParent -or
+            $zip32Utf8GenerationLeaf -notmatch '^sealr-zip32-portable-utf8-v1-fuzz-seeds-[0-9a-f]{32}$') {
+            throw "refusing to remove unexpected portable UTF-8 ZIP32 fuzz generation path: $resolvedZip32Utf8GenerationRoot"
+        }
+        Remove-Item -LiteralPath $resolvedZip32Utf8GenerationRoot -Recurse -Force
+    }
+}
 $generatedTarSeeds = @($tarManifest.seeds | Where-Object { $_.generated -is [bool] -and $_.generated })
 $handwrittenTarSeeds = @($tarManifest.seeds | Where-Object { $_.generated -is [bool] -and -not $_.generated })
 if ($generatedTarSeeds.Count -ne 13 -or
@@ -2293,6 +2475,12 @@ $sevenzTarget = Get-Content -Raw -LiteralPath (
 $zip64Target = Get-Content -Raw -LiteralPath (
     Join-Path $workspace 'fuzz/fuzz_targets/zip64_strict_ascii_v1.rs'
 )
+$zip32StrictTarget = Get-Content -Raw -LiteralPath (
+    Join-Path $workspace 'fuzz/fuzz_targets/zip32_strict_ascii_v1.rs'
+)
+$zip32Utf8Target = Get-Content -Raw -LiteralPath (
+    Join-Path $workspace 'fuzz/fuzz_targets/zip32_portable_utf8_v1.rs'
+)
 $workflow = Get-Content -Raw -LiteralPath (Join-Path $workspace '.github/workflows/fuzz.yml')
 $releaseWorkflow = Get-Content -Raw -LiteralPath (Join-Path $workspace '.github/workflows/release.yml')
 $publisher = Get-Content -Raw -LiteralPath (Join-Path $workspace 'scripts/publish_release.ps1')
@@ -2535,10 +2723,12 @@ function Assert-FuzzMetadataBinding {
         'tar_ustar_portable_v1'
         'tar_xz_ustar_portable_v1'
         'tar_zstd_ustar_portable_v1'
+        'zip32_portable_utf8_v1'
+        'zip32_strict_ascii_v1'
         'zip64_strict_ascii_v1'
     )
     if (($targetNames -join "`n") -cne ($expectedTargetNames -join "`n")) {
-        throw 'Cargo metadata must contain exactly the gzip, protocol, semantic, TAR, PAX, GNU long-name TAR, TAR/gzip, TAR/gzip PAX, TAR/gzip GNU long-name, TAR/zstd, TAR/xz, TAR/bzip2, 7z Copy, and ZIP64 fuzz targets'
+        throw 'Cargo metadata must contain exactly the gzip, protocol, semantic, TAR, PAX, GNU long-name TAR, TAR/gzip, TAR/gzip PAX, TAR/gzip GNU long-name, TAR/zstd, TAR/xz, TAR/bzip2, 7z Copy, ZIP32, and ZIP64 fuzz targets'
     }
     $manifestDirectory = Split-Path ([IO.Path]::GetFullPath($ManifestPath)) -Parent
     foreach ($targetContract in @(
@@ -2597,6 +2787,14 @@ function Assert-FuzzMetadataBinding {
         @{
             Name = 'zip64_strict_ascii_v1'
             RelativePath = 'fuzz_targets/zip64_strict_ascii_v1.rs'
+        }
+        @{
+            Name = 'zip32_strict_ascii_v1'
+            RelativePath = 'fuzz_targets/zip32_strict_ascii_v1.rs'
+        }
+        @{
+            Name = 'zip32_portable_utf8_v1'
+            RelativePath = 'fuzz_targets/zip32_portable_utf8_v1.rs'
         }
     )) {
         $matchingTargets = @(
@@ -3185,6 +3383,78 @@ function Assert-Zip64FuzzTargetSource {
     }
 }
 
+function Assert-Zip32StrictFuzzTargetSource {
+    param([Parameter(Mandatory)] [string] $TargetSource)
+
+    $expectedSource = @(
+        '#![no_main]'
+        ''
+        'use libfuzzer_sys::fuzz_target;'
+        'use sealr::{apply_with_options, ApplyOptions, Policy, Request, Source, ZipInterpretationProfile};'
+        ''
+        'fuzz_target!(|input: &[u8]| {'
+        '    let mut policy = Policy::default_v1();'
+        '    policy.max_archive_bytes = 1_048_576;'
+        '    policy.max_files = 256;'
+        '    policy.max_member_bytes = 65_536;'
+        '    policy.max_total_bytes = 262_144;'
+        '    policy.max_metadata_bytes = 262_144;'
+        '    let options = ApplyOptions::new()'
+        '        .with_interpretation_profile(ZipInterpretationProfile::StrictAsciiV1);'
+        '    let _ = apply_with_options('
+        '        Request {'
+        '            source: Source::Bytes {'
+        '                path: Some("fuzz.zip"),'
+        '                data: input,'
+        '            },'
+        '            policy: &policy,'
+        '            dest: None,'
+        '        },'
+        '        &options,'
+        '    );'
+        '});'
+    ) -join "`n"
+    if ((Normalize-WorkflowBlock $TargetSource) -cne $expectedSource) {
+        throw 'Strict ASCII ZIP32 fuzz target source must drive the exact bounded public strict-profile path'
+    }
+}
+
+function Assert-Zip32Utf8FuzzTargetSource {
+    param([Parameter(Mandatory)] [string] $TargetSource)
+
+    $expectedSource = @(
+        '#![no_main]'
+        ''
+        'use libfuzzer_sys::fuzz_target;'
+        'use sealr::{apply_with_options, ApplyOptions, Policy, Request, Source, ZipInterpretationProfile};'
+        ''
+        'fuzz_target!(|input: &[u8]| {'
+        '    let mut policy = Policy::default_v1();'
+        '    policy.max_archive_bytes = 1_048_576;'
+        '    policy.max_files = 256;'
+        '    policy.max_member_bytes = 65_536;'
+        '    policy.max_total_bytes = 262_144;'
+        '    policy.max_metadata_bytes = 262_144;'
+        '    let options = ApplyOptions::new()'
+        '        .with_interpretation_profile(ZipInterpretationProfile::PortableUtf8V1);'
+        '    let _ = apply_with_options('
+        '        Request {'
+        '            source: Source::Bytes {'
+        '                path: Some("fuzz.zip"),'
+        '                data: input,'
+        '            },'
+        '            policy: &policy,'
+        '            dest: None,'
+        '        },'
+        '        &options,'
+        '    );'
+        '});'
+    ) -join "`n"
+    if ((Normalize-WorkflowBlock $TargetSource) -cne $expectedSource) {
+        throw 'Portable UTF-8 ZIP32 fuzz target source must drive the exact bounded public portable-UTF-8-profile path'
+    }
+}
+
 function Assert-FuzzCargoManifestContract {
     param([Parameter(Mandatory)] [string] $CargoManifest)
 
@@ -3302,6 +3572,20 @@ function Assert-FuzzCargoManifestContract {
         'doc = false'
         'bench = false'
         ''
+        '[[bin]]'
+        'name = "zip32_strict_ascii_v1"'
+        'path = "fuzz_targets/zip32_strict_ascii_v1.rs"'
+        'test = false'
+        'doc = false'
+        'bench = false'
+        ''
+        '[[bin]]'
+        'name = "zip32_portable_utf8_v1"'
+        'path = "fuzz_targets/zip32_portable_utf8_v1.rs"'
+        'test = false'
+        'doc = false'
+        'bench = false'
+        ''
         '[workspace]'
     ) -join "`n"
     if ((Normalize-WorkflowBlock $CargoManifest) -cne $expectedManifest) {
@@ -3341,6 +3625,8 @@ Assert-TarXzFuzzTargetSource -TargetSource $tarXzTarget
 Assert-TarBzip2FuzzTargetSource -TargetSource $tarBzip2Target
 Assert-SevenZFuzzTargetSource -TargetSource $sevenzTarget
 Assert-Zip64FuzzTargetSource -TargetSource $zip64Target
+Assert-Zip32StrictFuzzTargetSource -TargetSource $zip32StrictTarget
+Assert-Zip32Utf8FuzzTargetSource -TargetSource $zip32Utf8Target
 Assert-FuzzCargoManifestContract -CargoManifest $fuzzCargo
 
 function Assert-TarGzipTargetMutationRejected {
@@ -3595,11 +3881,35 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = 'zip32_strict_ascii_v1'
+path = 'fuzz_targets/zip32_strict_ascii_v1.rs'
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = 'zip32_portable_utf8_v1'
+path = 'fuzz_targets/zip32_portable_utf8_v1.rs'
+test = false
+doc = false
+bench = false
+
 [workspace]
 '@
     [IO.File]::WriteAllText(
         (Join-Path $temporaryFixture 'Cargo.toml'),
         $inertToml,
+        [Text.UTF8Encoding]::new($false)
+    )
+    [IO.File]::WriteAllText(
+        (Join-Path $temporaryFixture 'fuzz_targets/zip32_strict_ascii_v1.rs'),
+        "fn main() {}`n",
+        [Text.UTF8Encoding]::new($false)
+    )
+    [IO.File]::WriteAllText(
+        (Join-Path $temporaryFixture 'fuzz_targets/zip32_portable_utf8_v1.rs'),
+        "fn main() {}`n",
         [Text.UTF8Encoding]::new($false)
     )
     [IO.File]::WriteAllText(
@@ -3812,6 +4122,20 @@ test = false
 doc = false
 bench = false
 
+[[bin]]
+name = "zip32_strict_ascii_v1"
+path = "fuzz_targets/zip32_strict_ascii_v1.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "zip32_portable_utf8_v1"
+path = "fuzz_targets/zip32_portable_utf8_v1.rs"
+test = false
+doc = false
+bench = false
+
 [workspace]
 "@
     [IO.File]::WriteAllText(
@@ -3903,6 +4227,8 @@ $tarZstdJob = Get-WorkflowJobBlock -Content $workflow -JobName 'tar_zstd_ustar'
 $tarXzJob = Get-WorkflowJobBlock -Content $workflow -JobName 'tar_xz_ustar'
 $tarBzip2Job = Get-WorkflowJobBlock -Content $workflow -JobName 'tar_bzip2_ustar'
 $sevenzJob = Get-WorkflowJobBlock -Content $workflow -JobName 'sevenz_copy'
+$zip32StrictJob = Get-WorkflowJobBlock -Content $workflow -JobName 'zip32_strict_ascii_v1'
+$zip32Utf8Job = Get-WorkflowJobBlock -Content $workflow -JobName 'zip32_portable_utf8_v1'
 Assert-FuzzJobContract `
     -JobBlock $protocolJob `
     -JobManifest $manifest `
@@ -4001,6 +4327,20 @@ Assert-FuzzJobContract `
     -JobDisplayName 'Bounded Copy-only 7z container' `
     -FuzzStepName 'Fuzz bounded Copy-only 7z container' `
     -ReproducerName 'sevenz-copy-reproducer'
+Assert-FuzzJobContract `
+    -JobBlock $zip32StrictJob `
+    -JobManifest $zip32StrictManifest `
+    -JobName 'zip32_strict_ascii_v1' `
+    -JobDisplayName 'Bounded strict ASCII ZIP32' `
+    -FuzzStepName 'Fuzz bounded strict ASCII ZIP32' `
+    -ReproducerName 'zip32-strict-ascii-v1-reproducer'
+Assert-FuzzJobContract `
+    -JobBlock $zip32Utf8Job `
+    -JobManifest $zip32Utf8Manifest `
+    -JobName 'zip32_portable_utf8_v1' `
+    -JobDisplayName 'Bounded portable UTF-8 ZIP32' `
+    -FuzzStepName 'Fuzz bounded portable UTF-8 ZIP32' `
+    -ReproducerName 'zip32-portable-utf8-v1-reproducer'
 
 function Assert-FuzzWorkflowContract {
     param(
@@ -4018,7 +4358,9 @@ function Assert-FuzzWorkflowContract {
         [Parameter(Mandatory)] [string] $ExpectedTarZstdJob,
         [Parameter(Mandatory)] [string] $ExpectedTarXzJob,
         [Parameter(Mandatory)] [string] $ExpectedTarBzip2Job,
-        [Parameter(Mandatory)] [string] $ExpectedSevenzJob
+        [Parameter(Mandatory)] [string] $ExpectedSevenzJob,
+        [Parameter(Mandatory)] [string] $ExpectedZip32StrictJob,
+        [Parameter(Mandatory)] [string] $ExpectedZip32Utf8Job
     )
 
     $expectedHeader = @(
@@ -4052,7 +4394,9 @@ function Assert-FuzzWorkflowContract {
         (Normalize-WorkflowBlock $ExpectedTarZstdJob) + "`n`n" +
         (Normalize-WorkflowBlock $ExpectedTarXzJob) + "`n`n" +
         (Normalize-WorkflowBlock $ExpectedTarBzip2Job) + "`n`n" +
-        (Normalize-WorkflowBlock $ExpectedSevenzJob)
+        (Normalize-WorkflowBlock $ExpectedSevenzJob) + "`n`n" +
+        (Normalize-WorkflowBlock $ExpectedZip32StrictJob) + "`n`n" +
+        (Normalize-WorkflowBlock $ExpectedZip32Utf8Job)
     if ((Normalize-WorkflowBlock $CandidateWorkflow) -cne $expectedWorkflow) {
         throw 'Scheduled fuzz workflow must exactly match its trigger, authority, concurrency, and job contracts'
     }
@@ -4073,7 +4417,9 @@ Assert-FuzzWorkflowContract `
     -ExpectedTarZstdJob $tarZstdJob `
     -ExpectedTarXzJob $tarXzJob `
     -ExpectedTarBzip2Job $tarBzip2Job `
-    -ExpectedSevenzJob $sevenzJob
+    -ExpectedSevenzJob $sevenzJob `
+    -ExpectedZip32StrictJob $zip32StrictJob `
+    -ExpectedZip32Utf8Job $zip32Utf8Job
 $manualOnlyWorkflow = [regex]::Replace(
     $workflow,
     '(?m)^  schedule:\r?\n    - cron: "31 8 \* \* 1"\r?\n',
@@ -4100,7 +4446,9 @@ try {
         -ExpectedTarZstdJob $tarZstdJob `
         -ExpectedTarXzJob $tarXzJob `
         -ExpectedTarBzip2Job $tarBzip2Job `
-        -ExpectedSevenzJob $sevenzJob
+        -ExpectedSevenzJob $sevenzJob `
+        -ExpectedZip32StrictJob $zip32StrictJob `
+        -ExpectedZip32Utf8Job $zip32Utf8Job
 } catch {
     $manualOnlyRejected = $true
 }
@@ -5116,7 +5464,9 @@ foreach ($required in @(
     'Bounded zstd-wrapped portable ustar TAR',
     'Bounded xz-wrapped portable ustar TAR',
     'Bounded bzip2-wrapped portable ustar TAR',
-    'Bounded Copy-only 7z container'
+    'Bounded Copy-only 7z container',
+    'Bounded strict ASCII ZIP32',
+    'Bounded portable UTF-8 ZIP32'
 )) {
     if (-not $releaseWorkflow.Contains($required, [StringComparison]::Ordinal)) {
         throw "Release workflow is missing exact fuzz evidence: $required"
@@ -5139,6 +5489,8 @@ foreach ($required in @(
     "'Bounded xz-wrapped portable ustar TAR'",
     "'Bounded bzip2-wrapped portable ustar TAR'",
     "'Bounded Copy-only 7z container'",
+    "'Bounded strict ASCII ZIP32'",
+    "'Bounded portable UTF-8 ZIP32'",
     'Get-ExactFuzzState',
     'fuzz_run_id'
 )) {
@@ -5147,4 +5499,4 @@ foreach ($required in @(
     }
 }
 
-Write-Host "Fuzz seed verification passed: $($actualSeeds.Count) protocol, $($actualSemanticSeeds.Count) semantic, $($actualTarSeeds.Count) TAR, $($actualTarPaxSeeds.Count) TAR PAX, $($actualTarGnuLongNameSeeds.Count) TAR GNU long-name, $($actualGzipSeeds.Count) gzip, $($actualTarGzipSeeds.Count) TAR/gzip, $($actualTarGzipPaxSeeds.Count) TAR/gzip PAX, $($actualTarGzipGnuLongNameSeeds.Count) TAR/gzip GNU long-name, $($actualTarZstdSeeds.Count) TAR/zstd, $($actualTarXzSeeds.Count) TAR/xz, $($actualTarBzip2Seeds.Count) TAR/bzip2, $($actualSevenzSeeds.Count) 7z Copy, and $($actualZip64Seeds.Count) ZIP64 seeds, pinned nightly and tool versions."
+Write-Host "Fuzz seed verification passed: $($actualSeeds.Count) protocol, $($actualSemanticSeeds.Count) semantic, $($actualTarSeeds.Count) TAR, $($actualTarPaxSeeds.Count) TAR PAX, $($actualTarGnuLongNameSeeds.Count) TAR GNU long-name, $($actualGzipSeeds.Count) gzip, $($actualTarGzipSeeds.Count) TAR/gzip, $($actualTarGzipPaxSeeds.Count) TAR/gzip PAX, $($actualTarGzipGnuLongNameSeeds.Count) TAR/gzip GNU long-name, $($actualTarZstdSeeds.Count) TAR/zstd, $($actualTarXzSeeds.Count) TAR/xz, $($actualTarBzip2Seeds.Count) TAR/bzip2, $($actualSevenzSeeds.Count) 7z Copy, $($actualZip64Seeds.Count) ZIP64, $($actualZip32StrictSeeds.Count) strict ASCII ZIP32, and $($actualZip32Utf8Seeds.Count) portable UTF-8 ZIP32 seeds, pinned nightly and tool versions."

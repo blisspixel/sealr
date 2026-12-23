@@ -1,0 +1,99 @@
+{
+  "schema": "sealr.zip32-portable-utf8-v1-fuzz-seeds.v1",
+  "target": "zip32_portable_utf8_v1",
+  "toolchain": "nightly-2026-10-31",
+  "cargoFuzzVersion": "0.13.2",
+  "libfuzzerSysVersion": "0.4.13",
+  "bounds": {
+    "maxInputBytes": 1048576,
+    "maxTotalSeconds": 600,
+    "perInputTimeoutSeconds": 5,
+    "rssLimitMiB": 1024,
+    "jobs": 1
+  },
+  "failureArtifact": {
+    "directoryName": "sealr-zip32-portable-utf8-v1-fuzz-artifacts",
+    "uploadOn": "failure",
+    "retentionDays": 7
+  },
+  "dictionary": {
+    "path": "fuzz/dictionaries/zip32_portable_utf8_v1_dictionary",
+    "bytes": 594,
+    "sha256": "f54f710e9bdde32167e4bf8595f881cf7c0e13bc8e163ed7f374c32ee5ca08eb"
+  },
+  "generator": "fuzz/generate_zip32_portable_utf8_v1_fuzz_seeds.ps1",
+  "seeds": [
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/invalid-case-fold-collision",
+      "bytes": 221,
+      "sha256": "fd659816b0bdcb52fcced495f41dec56e0938638ffac2896866334a10e63c3da",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/invalid-nfd-utf8-efs",
+      "bytes": 124,
+      "sha256": "2a978827b8a8419db087dbc3d500fb7b749147c971fd0177ad04dbd66a34452d",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/invalid-non-ascii-no-efs",
+      "bytes": 122,
+      "sha256": "98a3a5dacd6f2cbf26a0f2e4faeff1965034cf2815c57a7e29a7fb038654e8db",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/invalid-trailing-byte",
+      "bytes": 23,
+      "sha256": "7d68c6dda9c2689c8f6b2b55f387e15baf5d7491e33505b857d65ba1062e5bb6",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/invalid-unicode-path-extra",
+      "bytes": 132,
+      "sha256": "def52c711b34a1e42d43f4ede5699d9dca567c7230dc90b8861257b4b1570f44",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/raw-short",
+      "bytes": 2,
+      "sha256": "fcab7fcc2b4cffd9bb45003bfc2e468a04ef6f77ca8200a7341f027631584d25",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/unsupported-zip64-extra",
+      "bytes": 154,
+      "sha256": "a182da98e2d1e9eadc917a7459a7e71527b3ba6adfde3db163d983979179fd9c",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/valid-deflate-ascii",
+      "bytes": 116,
+      "sha256": "d8f2401ff96f66e6371b9335bacf3e3859bc106829cd566af8472bc040503230",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/valid-empty",
+      "bytes": 22,
+      "sha256": "8739c76e681f900923b900c9df0ef75cf421d39cabb54650c4b9ad19b6a76d85",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/valid-nfc-utf8-descriptor",
+      "bytes": 138,
+      "sha256": "017a3f027e11850e0ec77cb10e54f03e680dd9f169aa2cea84229c674e7e81a7",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/valid-nfc-utf8-efs",
+      "bytes": 122,
+      "sha256": "96b33762dcaf04e96921444cb0691d6587b38dcdb8ab2ba74e8d7525a508d38a",
+      "generated": true
+    },
+    {
+      "path": "fuzz/corpus/zip32_portable_utf8_v1/valid-stored-ascii",
+      "bytes": 114,
+      "sha256": "86ebf7dfa05875ab05c8f01569e2d58b7dee1c529037be7d7ad021df6188e436",
+      "generated": true
+    }
+  ]
+}

@@ -1,0 +1,34 @@
+name: ClusterFuzzLite corpus prune
+
+# Daily corpus pruning paired with cflite-batch.yml so retained public fuzz
+# corpora stay compact across runs. Never builds or uploads the differential oracle.
+
+on:
+  schedule:
+    - cron: "47 3 * * *"
+  workflow_dispatch:
+
+permissions: read-all
+
+concurrency:
+  group: cflite-prune-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  prune-corpus:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 60
+    steps:
+      - name: Build public fuzz targets
+        id: build
+        uses: google/clusterfuzzlite/actions/build_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          language: rust
+          sanitizer: address
+      - name: Prune accumulated corpora
+        uses: google/clusterfuzzlite/actions/run_fuzzers@884713a6c30a92e5e8544c39945cd7cb630abcd1 # v1
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+          fuzz-seconds: 600
+          mode: prune
+          sanitizer: address

@@ -219,6 +219,15 @@ jobs:
           tests/corpus/tar/report-v1.json
           docs/tar-compatibility-pilot.md
 
+      - name: Verify ZIP32 differential oracle ledger and seed replay
+        run: >-
+          cargo run --locked -p sealr-zip32-differential-oracle -- verify-ledger
+          tests/differential/zip32-oracle-ledger.json &&
+          cargo run --locked -p sealr-zip32-differential-oracle -- replay-corpus
+          tests/differential/zip32-oracle-ledger.json
+          fuzz/corpus/zip32_strict_ascii_v1
+          fuzz/corpus/zip32_portable_utf8_v1
+
       - name: Verify Unicode and streaming wheel producer evidence
         run: >-
           cargo run --locked -p sealr-wheel-lab --bin wheel_producers -- verify

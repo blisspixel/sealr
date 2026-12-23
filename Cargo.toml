@@ -14,6 +14,7 @@ members = [
     "tools/attest",
     "tools/tar-inventory-v1",
     "tools/wheel-inventory-v5",
+    "tools/zip32-differential-oracle",
 ]
 
 [workspace.package]

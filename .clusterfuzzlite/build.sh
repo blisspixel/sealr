@@ -34,6 +34,8 @@ tar_pax_portable_v1
 tar_gnu_longname_portable_v1
 gzip_rfc1952_single_member_v1
 zip64_strict_ascii_v1
+zip32_strict_ascii_v1
+zip32_portable_utf8_v1
 tar_gzip_ustar_portable_v1
 tar_gzip_pax_portable_v1
 tar_gzip_gnu_longname_portable_v1
