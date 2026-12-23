@@ -57,6 +57,7 @@ Every default policy constructor in `crates/sealr/src/policy.rs` appears exactly
 | `sealr:policy/default/v10` | preview |
 | `sealr:policy/default/v11` | preview |
 | `sealr:policy/default/v12` | preview |
+| `sealr:policy/default/v13` | preview |
 
 Policy v1 authorizes ZIP32 only. Later defaults add later formats without changing the v1 bytes.
 
@@ -313,6 +314,27 @@ before publication. Tests count the sync calls, inject both failures, and
 publish a real archive under the v12 selection. This mode does not claim
 power-loss durability. Process death at the rename is the publication-crash
 contract below and does not change this mode.
+
+### Archive-level ratio budget v1
+
+`sealr.policy.v13` (`sealr:policy/default/v13`) adds opt-in `RatioScope::Archive`
+without changing per-member defaults (`RatioScope::PerMember`), v1 through v12
+policy bytes, or non-ZIP formats. Canonical JSON adds `archive_ratio_budget`
+after `directory_sync` and omits it when false. The Rust field lives on
+non-exhaustive `PolicyDocumentV13`; `PolicyDocument` and `PolicyDocumentV12`
+preserve their fields and reject `archive_ratio_budget` as an unknown field. A
+present `archive_ratio_budget` value on v1 through v12 is rejected, including
+explicit `false`. The default v13 digest is
+`ae2e8381c022bdd354dc1938ae1408032ef1dd6165dcf1022ac9f659ecfb9d95`, and the
+`RatioScope::Archive` digest of that same default is
+`0a0ada222aff8ae7a937cf4424f3c96c34235b4af6d0f4d83373e640644dca6f`.
+
+For ZIP32 and ZIP64 under `RatioScope::Archive`, declared and streaming checks
+bound cumulative archive expansion against `archive_comp * max_ratio` while
+enforcing the `max(max_ratio, ARCHIVE_RATIO_MEMBER_CEILING)` (`1_032`, Deflate
+theoretical maximum) per-member sanity ceiling. On Linux, `apply_supervised`
+fails closed with `SupervisionErrorKind::IsolationUnavailable` when
+`RatioScope::Archive` is compiled rather than falling back to host execution.
 
 Migration evidence does not retire compatibility fields or freeze the candidate.
 

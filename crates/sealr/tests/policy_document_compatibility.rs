@@ -1,4 +1,7 @@
-use sealr::{Durability, Policy, PolicyDocument, PolicyDocumentV12};
+use sealr::{
+    Durability, FindingCode, Policy, PolicyDocument, PolicyDocumentV12, PolicyDocumentV13,
+    RatioScope,
+};
 
 fn legacy_literal() -> PolicyDocument {
     let policy = Policy::default_v12();
@@ -57,4 +60,26 @@ fn explicit_upgrade_preserves_directory_sync_and_canonical_identity() {
 #[should_panic(expected = "DirectorySync requires PolicyDocumentV12")]
 fn legacy_setter_never_silently_downgrades_directory_sync() {
     legacy_literal().set_durability(Durability::DirectorySync);
+}
+
+#[test]
+fn v13_archive_ratio_budget_roundtrips_and_older_documents_reject_field() {
+    let expected = Policy::default_v13()
+        .with_durability(Durability::DirectorySync)
+        .with_ratio_scope(RatioScope::Archive);
+    let json = serde_json::to_vec(&expected).unwrap();
+    assert!(serde_json::from_slice::<PolicyDocument>(&json).is_err());
+    assert!(serde_json::from_slice::<PolicyDocumentV12>(&json).is_err());
+    let decoded: PolicyDocumentV13 = serde_json::from_slice(&json).unwrap();
+    let validated = decoded.validate().unwrap();
+    assert_eq!(validated.policy(), &expected);
+    assert_eq!(validated.digest_hex(), expected.digest_hex());
+
+    let mut invalid_v12: PolicyDocumentV13 =
+        serde_json::from_slice(&serde_json::to_vec(&Policy::default_v12()).unwrap()).unwrap();
+    invalid_v12.set_ratio_scope(RatioScope::Archive);
+    assert_eq!(
+        invalid_v12.validate().unwrap_err().code,
+        FindingCode::PolicyUnsupported
+    );
 }

@@ -2,7 +2,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::findings::{Finding, FindingCode};
-pub use crate::ratio::ratio_exceeds;
+pub use crate::ratio::{ARCHIVE_RATIO_MEMBER_CEILING, ratio_exceeds};
 
 pub const POLICY_FORMAT_ZIP: &str = "zip";
 pub const POLICY_FORMAT_ZIP64: &str = "zip64";
@@ -55,13 +55,49 @@ pub struct Policy {
     pub atomic: bool,
     /// Opt-in directory sync. Omitted from canonical JSON when false, so v1
     /// through v11 bytes stay unchanged. Valid only on `sealr.policy.v12` and
-    /// only together with member-file sync.
+    /// `sealr.policy.v13`, and only together with member-file sync.
     #[serde(skip_serializing_if = "is_false")]
     pub directory_sync: bool,
+    /// Opt-in archive-level compression ratio budget for ZIP32 and ZIP64.
+    /// Omitted from canonical JSON when false, so v1 through v12 bytes and
+    /// digests stay unchanged. Valid only on `sealr.policy.v13`.
+    #[serde(skip_serializing_if = "is_false")]
+    pub archive_ratio_budget: bool,
 }
 
 fn is_false(value: &bool) -> bool {
     !*value
+}
+
+/// Scope at which `max_ratio` is enforced for ZIP32 and ZIP64 operations.
+///
+/// [`RatioScope::PerMember`] checks every member independently against
+/// `max_ratio` (the historical default across all schemas, including v13).
+/// [`RatioScope::Archive`] checks `sum(u_i) <= max_ratio * sum(c_i)` at
+/// planning and during streaming while enforcing the per-member sanity ceiling
+/// ([`ARCHIVE_RATIO_MEMBER_CEILING`], Deflate's maximum 1032:1 expansion).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum RatioScope {
+    /// Enforce `max_ratio` independently on every member.
+    PerMember,
+    /// Enforce `max_ratio` across the archive total while capping each member
+    /// at `max(max_ratio, ARCHIVE_RATIO_MEMBER_CEILING)` when `max_ratio > 0`.
+    Archive,
+}
+
+impl RatioScope {
+    const fn is_archive(self) -> bool {
+        matches!(self, Self::Archive)
+    }
+
+    const fn from_archive_budget(archive_ratio_budget: bool) -> Self {
+        if archive_ratio_budget {
+            Self::Archive
+        } else {
+            Self::PerMember
+        }
+    }
 }
 
 /// Durability requested before publication.
@@ -136,6 +172,7 @@ pub struct EffectPolicy {
     /// Supervisor-side directory sync. The worker record still carries only
     /// the member-file sync bit.
     pub directory_sync: bool,
+    pub ratio_scope: RatioScope,
 }
 
 /// Supported controls compiled from a [`Policy`] before source ingestion.
@@ -145,6 +182,13 @@ pub struct CompiledControls {
     pub target: TargetModel,
     pub consumer: ConsumerProfile,
     pub effect: EffectPolicy,
+}
+
+impl CompiledControls {
+    /// Compiled ratio enforcement scope.
+    pub const fn ratio_scope(&self) -> RatioScope {
+        self.effect.ratio_scope
+    }
 }
 
 impl Policy {
@@ -164,9 +208,9 @@ impl Policy {
     ///
     /// `FlushOnly` and `MemberSync` change only the historical `atomic` field
     /// and leave `directory_sync` false, so their canonical JSON shape is
-    /// unchanged. `DirectorySync` sets both fields and is valid only for
-    /// `sealr.policy.v12`. The selection participates in the canonical policy
-    /// digest. No mode guarantees power-loss durability.
+    /// unchanged. `DirectorySync` sets both fields and is valid for
+    /// `sealr.policy.v12` and `sealr.policy.v13`. The selection participates in
+    /// the canonical policy digest. No mode guarantees power-loss durability.
     pub fn set_durability(&mut self, durability: Durability) {
         self.atomic = durability.member_sync();
         self.directory_sync = durability.directory_sync();
@@ -175,6 +219,26 @@ impl Policy {
     /// Select member-file durability while building this policy.
     pub fn with_durability(mut self, durability: Durability) -> Self {
         self.set_durability(durability);
+        self
+    }
+
+    /// Read the ratio enforcement scope.
+    pub const fn ratio_scope(&self) -> RatioScope {
+        RatioScope::from_archive_budget(self.archive_ratio_budget)
+    }
+
+    /// Select whether `max_ratio` is enforced per member or across the archive.
+    ///
+    /// [`RatioScope::PerMember`] keeps `archive_ratio_budget` false so
+    /// canonical v1 through v12 bytes stay unchanged. [`RatioScope::Archive`]
+    /// is valid only on `sealr.policy.v13`.
+    pub fn set_ratio_scope(&mut self, scope: RatioScope) {
+        self.archive_ratio_budget = scope.is_archive();
+    }
+
+    /// Select the ratio enforcement scope while building this policy.
+    pub fn with_ratio_scope(mut self, scope: RatioScope) -> Self {
+        self.set_ratio_scope(scope);
         self
     }
 
@@ -204,6 +268,7 @@ impl Policy {
             encrypted: "deny",
             atomic: false,
             directory_sync: false,
+            archive_ratio_budget: false,
         }
     }
 
@@ -413,6 +478,20 @@ impl Policy {
         }
     }
 
+    /// Construct the v13 policy.
+    ///
+    /// It authorizes the same formats as v12. `RatioScope::Archive`
+    /// (`archive_ratio_budget`) is valid only on this schema. The default
+    /// remains per-member ratio enforcement so canonical JSON omits
+    /// `archive_ratio_budget` unless opted in.
+    pub fn default_v13() -> Self {
+        Self {
+            schema: "sealr.policy.v13",
+            id: "sealr:policy/default/v13".into(),
+            ..Self::default_v12()
+        }
+    }
+
     pub fn digest_hex(&self) -> String {
         let json = serde_json::to_vec(self).expect("policy serializes");
         hex_sha256(&json)
@@ -505,6 +584,13 @@ impl Policy {
                     self.formats
                 )));
             }
+            "sealr.policy.v13" if valid_v11_formats(&self.formats) => {}
+            "sealr.policy.v13" => {
+                return Err(unsupported(format!(
+                    "formats {:?} are not a canonical nonempty subset of [\"zip\", \"zip64\", \"tar-ustar\", \"tar-gzip-ustar\", \"tar-pax\", \"tar-gnu-longname\", \"tar-gzip-pax\", \"tar-gzip-gnu-longname\", \"tar-zstd-ustar\", \"tar-xz-ustar\", \"tar-bzip2-ustar\", \"7z-copy\"]",
+                    self.formats
+                )));
+            }
             "sealr.policy.v10" if valid_v10_formats(&self.formats) => {}
             "sealr.policy.v10" => {
                 return Err(unsupported(format!(
@@ -561,6 +647,7 @@ impl Policy {
                 | "sealr.policy.v10"
                 | "sealr.policy.v11"
                 | "sealr.policy.v12"
+                | "sealr.policy.v13"
         ) && self.max_files > u64::from(u32::MAX)
         {
             return Err(unsupported(format!(
@@ -572,13 +659,13 @@ impl Policy {
             (
                 "sealr.policy.v4" | "sealr.policy.v5" | "sealr.policy.v6" | "sealr.policy.v7"
                 | "sealr.policy.v8" | "sealr.policy.v9" | "sealr.policy.v10" | "sealr.policy.v11"
-                | "sealr.policy.v12",
+                | "sealr.policy.v12" | "sealr.policy.v13",
                 Some(_),
             ) => {}
             (
                 "sealr.policy.v4" | "sealr.policy.v5" | "sealr.policy.v6" | "sealr.policy.v7"
                 | "sealr.policy.v8" | "sealr.policy.v9" | "sealr.policy.v10" | "sealr.policy.v11"
-                | "sealr.policy.v12",
+                | "sealr.policy.v12" | "sealr.policy.v13",
                 None,
             ) => {
                 return Err(unsupported(format!(
@@ -589,18 +676,24 @@ impl Policy {
             (_, None) => {}
             (_, Some(value)) => {
                 return Err(unsupported(format!(
-                    "max_derived_archive_bytes={value} is only supported by sealr.policy.v4 through sealr.policy.v12"
+                    "max_derived_archive_bytes={value} is only supported by sealr.policy.v4 through sealr.policy.v13"
                 )));
             }
         }
-        if self.directory_sync && self.schema != "sealr.policy.v12" {
+        if self.directory_sync && !matches!(self.schema, "sealr.policy.v12" | "sealr.policy.v13") {
             return Err(unsupported(
-                "directory_sync is only supported by sealr.policy.v12".to_owned(),
+                "directory_sync is only supported by sealr.policy.v12 and sealr.policy.v13"
+                    .to_owned(),
             ));
         }
         if self.directory_sync && !self.atomic {
             return Err(unsupported(
                 "directory_sync requires member file sync".to_owned(),
+            ));
+        }
+        if self.archive_ratio_budget && self.schema != "sealr.policy.v13" {
+            return Err(unsupported(
+                "archive_ratio_budget is only supported by sealr.policy.v13".to_owned(),
             ));
         }
 
@@ -620,6 +713,7 @@ impl Policy {
             effect: EffectPolicy {
                 member_sync: self.atomic,
                 directory_sync: self.directory_sync,
+                ratio_scope: self.ratio_scope(),
             },
         })
     }
@@ -821,7 +915,7 @@ fn unsupported(detail: String) -> Finding {
 /// canonical-JSON lineage.
 const MAX_DOUBLE_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-const KNOWN_POLICY_SCHEMAS: [&str; 12] = [
+const KNOWN_POLICY_SCHEMAS: [&str; 13] = [
     "sealr.policy.v1",
     "sealr.policy.v2",
     "sealr.policy.v3",
@@ -834,6 +928,7 @@ const KNOWN_POLICY_SCHEMAS: [&str; 12] = [
     "sealr.policy.v10",
     "sealr.policy.v11",
     "sealr.policy.v12",
+    "sealr.policy.v13",
 ];
 
 fn static_schema(schema: &str) -> Result<&'static str, Finding> {
@@ -1038,13 +1133,159 @@ impl PolicyDocumentV12 {
     /// spelling (for example an explicit `null` for the conditional field)
     /// still validates to the same canonical policy and digest.
     pub fn validate(self) -> Result<ValidatedPolicy, Finding> {
+        PolicyDocumentV13::from(self).validate()
+    }
+}
+
+impl From<PolicyDocument> for PolicyDocumentV12 {
+    fn from(document: PolicyDocument) -> Self {
+        Self {
+            schema: document.schema,
+            id: document.id,
+            formats: document.formats,
+            max_archive_bytes: document.max_archive_bytes,
+            max_derived_archive_bytes: document.max_derived_archive_bytes,
+            max_files: document.max_files,
+            max_member_bytes: document.max_member_bytes,
+            max_total_bytes: document.max_total_bytes,
+            max_ratio: document.max_ratio,
+            max_path_depth: document.max_path_depth,
+            max_metadata_bytes: document.max_metadata_bytes,
+            max_dict_bytes: document.max_dict_bytes,
+            symlinks: document.symlinks,
+            hardlinks: document.hardlinks,
+            overwrite: document.overwrite,
+            setuid: document.setuid,
+            nested_depth: document.nested_depth,
+            ambiguity: document.ambiguity,
+            case_fold_collision: document.case_fold_collision,
+            magic_vs_extension: document.magic_vs_extension,
+            encrypted: document.encrypted,
+            atomic: document.atomic,
+            directory_sync: None,
+        }
+    }
+}
+
+/// Caller-authored policy data for every supported schema, including v12
+/// directory sync and v13 archive-level ratio budgets, before validation.
+///
+/// Unknown fields are rejected. Every field is required except
+/// `max_derived_archive_bytes`, `directory_sync`, and `archive_ratio_budget`,
+/// which canonical JSON omits when absent. Nothing here is usable for admission
+/// until [`PolicyDocumentV13::validate`] proves it.
+///
+/// The struct is non-exhaustive. Outside this crate, convert a
+/// [`PolicyDocument`] or [`PolicyDocumentV12`] with `PolicyDocumentV13::from`
+/// or deserialize JSON, then call [`PolicyDocumentV13::with_durability`] or
+/// [`PolicyDocumentV13::with_ratio_scope`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[non_exhaustive]
+pub struct PolicyDocumentV13 {
+    pub schema: String,
+    pub id: String,
+    pub formats: Vec<String>,
+    pub max_archive_bytes: u64,
+    #[serde(default)]
+    pub max_derived_archive_bytes: Option<u64>,
+    pub max_files: u64,
+    pub max_member_bytes: u64,
+    pub max_total_bytes: u64,
+    pub max_ratio: Option<u64>,
+    pub max_path_depth: u32,
+    pub max_metadata_bytes: u64,
+    pub max_dict_bytes: u64,
+    pub symlinks: String,
+    pub hardlinks: String,
+    pub overwrite: String,
+    pub setuid: String,
+    pub nested_depth: u32,
+    pub ambiguity: String,
+    pub case_fold_collision: String,
+    pub magic_vs_extension: String,
+    pub encrypted: String,
+    /// Historical JSON field retained for canonical policy compatibility.
+    /// Rust callers can use [`PolicyDocumentV13::set_durability`] before validation.
+    pub atomic: bool,
+    /// Present only when the caller wrote `directory_sync`. Absence means
+    /// false on every schema. A present value is valid only for
+    /// `sealr.policy.v12` and `sealr.policy.v13`, including explicit `false`.
+    #[serde(default)]
+    pub directory_sync: Option<bool>,
+    /// Present only when the caller wrote `archive_ratio_budget`. Absence
+    /// means false on every schema. A present value is valid only for
+    /// `sealr.policy.v13`, including explicit `false`.
+    #[serde(default)]
+    pub archive_ratio_budget: Option<bool>,
+}
+
+impl PolicyDocumentV13 {
+    /// Read the requested durability before validating this document.
+    pub const fn durability(&self) -> Durability {
+        if matches!(self.directory_sync, Some(true)) {
+            Durability::DirectorySync
+        } else {
+            Durability::from_member_sync(self.atomic)
+        }
+    }
+
+    /// Select durability before validating this document.
+    pub fn set_durability(&mut self, durability: Durability) {
+        self.atomic = durability.member_sync();
+        self.directory_sync = if durability.directory_sync() {
+            Some(true)
+        } else {
+            None
+        };
+    }
+
+    /// Select durability while building this unvalidated document.
+    pub fn with_durability(mut self, durability: Durability) -> Self {
+        self.set_durability(durability);
+        self
+    }
+
+    /// Read the requested ratio enforcement scope before validating this document.
+    pub const fn ratio_scope(&self) -> RatioScope {
+        RatioScope::from_archive_budget(matches!(self.archive_ratio_budget, Some(true)))
+    }
+
+    /// Select ratio enforcement scope before validating this document.
+    ///
+    /// [`RatioScope::PerMember`] clears `archive_ratio_budget` so v1 through v12
+    /// documents stay valid. [`RatioScope::Archive`] records the field and
+    /// still requires [`PolicyDocumentV13::validate`].
+    pub fn set_ratio_scope(&mut self, scope: RatioScope) {
+        self.archive_ratio_budget = if scope.is_archive() { Some(true) } else { None };
+    }
+
+    /// Select ratio enforcement scope while building this unvalidated document.
+    pub fn with_ratio_scope(mut self, scope: RatioScope) -> Self {
+        self.set_ratio_scope(scope);
+        self
+    }
+
+    /// Validate the document into a policy whose validity and digest are
+    /// proven, or fail closed with a typed finding.
+    pub fn validate(self) -> Result<ValidatedPolicy, Finding> {
         let schema = static_schema(&self.schema)?;
         let directory_sync = match (schema, self.directory_sync) {
-            ("sealr.policy.v12", Some(value)) => value,
+            ("sealr.policy.v12" | "sealr.policy.v13", Some(value)) => value,
             (_, None) => false,
             (_, Some(_)) => {
                 return Err(unsupported(
-                    "directory_sync is only supported by sealr.policy.v12".to_owned(),
+                    "directory_sync is only supported by sealr.policy.v12 and sealr.policy.v13"
+                        .to_owned(),
+                ));
+            }
+        };
+        let archive_ratio_budget = match (schema, self.archive_ratio_budget) {
+            ("sealr.policy.v13", Some(value)) => value,
+            (_, None) => false,
+            (_, Some(_)) => {
+                return Err(unsupported(
+                    "archive_ratio_budget is only supported by sealr.policy.v13".to_owned(),
                 ));
             }
         };
@@ -1075,13 +1316,20 @@ impl PolicyDocumentV12 {
             encrypted: static_vocabulary("encrypted", &self.encrypted)?,
             atomic: self.atomic,
             directory_sync,
+            archive_ratio_budget,
         };
         ValidatedPolicy::new(policy)
     }
 }
 
-impl From<PolicyDocument> for PolicyDocumentV12 {
+impl From<PolicyDocument> for PolicyDocumentV13 {
     fn from(document: PolicyDocument) -> Self {
+        Self::from(PolicyDocumentV12::from(document))
+    }
+}
+
+impl From<PolicyDocumentV12> for PolicyDocumentV13 {
+    fn from(document: PolicyDocumentV12) -> Self {
         Self {
             schema: document.schema,
             id: document.id,
@@ -1105,7 +1353,8 @@ impl From<PolicyDocument> for PolicyDocumentV12 {
             magic_vs_extension: document.magic_vs_extension,
             encrypted: document.encrypted,
             atomic: document.atomic,
-            directory_sync: None,
+            directory_sync: document.directory_sync,
+            archive_ratio_budget: None,
         }
     }
 }
@@ -1313,6 +1562,20 @@ mod tests {
         r#""encrypted":"deny","atomic":false}"#,
     );
 
+    const DEFAULT_V13_JSON: &str = concat!(
+        r#"{"schema":"sealr.policy.v13","id":"sealr:policy/default/v13","#,
+        r#""formats":["zip","zip64","tar-ustar","tar-gzip-ustar","tar-pax","#,
+        r#""tar-gnu-longname","tar-gzip-pax","tar-gzip-gnu-longname","tar-zstd-ustar","#,
+        r#""tar-xz-ustar","tar-bzip2-ustar","7z-copy"],"#,
+        r#""max_archive_bytes":536870912,"max_derived_archive_bytes":536870912,"#,
+        r#""max_files":10000,"max_member_bytes":1073741824,"#,
+        r#""max_total_bytes":5368709120,"max_ratio":100,"max_path_depth":32,"#,
+        r#""max_metadata_bytes":4194304,"max_dict_bytes":67108864,"symlinks":"deny","#,
+        r#""hardlinks":"deny","overwrite":"refuse","setuid":"strip","nested_depth":1,"#,
+        r#""ambiguity":"deny","case_fold_collision":"deny","magic_vs_extension":"deny","#,
+        r#""encrypted":"deny","atomic":false}"#,
+    );
+
     const DEFAULT_V8_JSON: &str = concat!(
         r#"{"schema":"sealr.policy.v8","id":"sealr:policy/default/v8","#,
         r#""formats":["zip","zip64","tar-ustar","tar-gzip-ustar","tar-pax","#,
@@ -1428,6 +1691,19 @@ mod tests {
     }
 
     #[test]
+    fn archive_ratio_budget_policy_digest_is_stable() {
+        assert_eq!(
+            Policy::default_v13().digest_hex(),
+            "ae2e8381c022bdd354dc1938ae1408032ef1dd6165dcf1022ac9f659ecfb9d95"
+        );
+        let selected = Policy::default_v13().with_ratio_scope(RatioScope::Archive);
+        assert_eq!(
+            selected.digest_hex(),
+            "0a0ada222aff8ae7a937cf4424f3c96c34235b4af6d0f4d83373e640644dca6f"
+        );
+    }
+
+    #[test]
     fn every_default_policy_round_trips_through_the_document_to_the_same_bytes() {
         for policy in [
             Policy::default_v1(),
@@ -1442,6 +1718,7 @@ mod tests {
             Policy::default_v10(),
             Policy::default_v11(),
             Policy::default_v12(),
+            Policy::default_v13(),
         ] {
             let json = serde_json::to_string(&policy).unwrap();
             let document: PolicyDocument = serde_json::from_str(&json).unwrap();
@@ -1578,6 +1855,10 @@ mod tests {
         assert_eq!(
             serde_json::to_string(&Policy::default_v12()).unwrap(),
             DEFAULT_V12_JSON
+        );
+        assert_eq!(
+            serde_json::to_string(&Policy::default_v13()).unwrap(),
+            DEFAULT_V13_JSON
         );
     }
 
@@ -1997,6 +2278,7 @@ mod tests {
             Policy::default_v10(),
             Policy::default_v11(),
             Policy::default_v12(),
+            Policy::default_v13(),
         ] {
             policy.max_files = u64::from(u32::MAX) + 1;
             assert_eq!(
@@ -2065,5 +2347,123 @@ mod tests {
             .unwrap();
         assert_eq!(validated.digest_hex(), Policy::default_v12().digest_hex());
         assert!(!validated.policy().directory_sync);
+    }
+
+    #[test]
+    fn v13_policy_and_archive_ratio_budget_preserve_earlier_schemas() {
+        let v13 = Policy::default_v13();
+        assert_eq!(v13.schema, "sealr.policy.v13");
+        assert_eq!(v13.id, "sealr:policy/default/v13");
+        assert_eq!(v13.ratio_scope(), RatioScope::PerMember);
+        assert!(!v13.archive_ratio_budget);
+        assert_eq!(
+            v13.digest_hex(),
+            "ae2e8381c022bdd354dc1938ae1408032ef1dd6165dcf1022ac9f659ecfb9d95"
+        );
+        let v13_json = serde_json::to_value(&v13).unwrap();
+        assert!(v13_json.get("directory_sync").is_none());
+        assert!(v13_json.get("archive_ratio_budget").is_none());
+
+        let v13_roundtrip =
+            serde_json::from_str::<PolicyDocument>(&serde_json::to_string(&v13).unwrap())
+                .unwrap()
+                .validate()
+                .unwrap();
+        assert_eq!(v13_roundtrip.digest_hex(), v13.digest_hex());
+
+        for mut old in [
+            Policy::default_v1(),
+            Policy::default_v4(),
+            Policy::default_v11(),
+            Policy::default_v12(),
+        ] {
+            let old_bytes = serde_json::to_vec(&old).unwrap();
+            old.set_ratio_scope(RatioScope::Archive);
+            assert_ne!(serde_json::to_vec(&old).unwrap(), old_bytes);
+            assert_eq!(
+                old.compile().unwrap_err().code,
+                FindingCode::PolicyUnsupported
+            );
+
+            let mut val = serde_json::to_value(Policy::default_v12()).unwrap();
+            val["schema"] = serde_json::json!(old.schema);
+            val["id"] = serde_json::json!(old.id);
+            if old.max_derived_archive_bytes.is_none() {
+                val.as_object_mut()
+                    .unwrap()
+                    .remove("max_derived_archive_bytes");
+            }
+            val.as_object_mut()
+                .unwrap()
+                .insert("archive_ratio_budget".into(), serde_json::json!(false));
+            assert!(serde_json::from_value::<PolicyDocumentV12>(val.clone()).is_err());
+            let doc_v13: PolicyDocumentV13 = serde_json::from_value(val).unwrap();
+            assert_eq!(
+                doc_v13.validate().unwrap_err().code,
+                FindingCode::PolicyUnsupported
+            );
+        }
+
+        let mut v13_false_json = serde_json::to_value(Policy::default_v13()).unwrap();
+        v13_false_json
+            .as_object_mut()
+            .unwrap()
+            .insert("archive_ratio_budget".into(), serde_json::json!(false));
+        assert!(serde_json::from_value::<PolicyDocument>(v13_false_json.clone()).is_err());
+        assert!(serde_json::from_value::<PolicyDocumentV12>(v13_false_json.clone()).is_err());
+        let v13_false_doc: PolicyDocumentV13 = serde_json::from_value(v13_false_json).unwrap();
+        let v13_false_validated = v13_false_doc.validate().unwrap();
+        assert_eq!(
+            v13_false_validated.policy().ratio_scope(),
+            RatioScope::PerMember
+        );
+        assert_eq!(v13_false_validated.digest_hex(), v13.digest_hex());
+
+        let archive_v13 = Policy::default_v13().with_ratio_scope(RatioScope::Archive);
+        assert_eq!(archive_v13.ratio_scope(), RatioScope::Archive);
+        assert!(archive_v13.archive_ratio_budget);
+        let compiled = archive_v13.compile().unwrap();
+        assert_eq!(compiled.ratio_scope(), RatioScope::Archive);
+        let json = serde_json::to_value(&archive_v13).unwrap();
+        assert_eq!(json["archive_ratio_budget"], true);
+        assert!(json.get("directory_sync").is_none());
+        let doc_v13: PolicyDocumentV13 = serde_json::from_value(json).unwrap();
+        let validated = doc_v13.validate().unwrap();
+        assert_eq!(validated.digest_hex(), archive_v13.digest_hex());
+        assert_eq!(validated.policy(), &archive_v13);
+
+        let both = Policy::default_v13()
+            .with_durability(Durability::DirectorySync)
+            .with_ratio_scope(RatioScope::Archive);
+        let both_json = serde_json::to_string(&both).unwrap();
+        let decoded_both: PolicyDocumentV13 = serde_json::from_str(&both_json).unwrap();
+        assert_eq!(decoded_both.durability(), Durability::DirectorySync);
+        assert_eq!(decoded_both.ratio_scope(), RatioScope::Archive);
+        assert_eq!(
+            decoded_both.validate().unwrap().digest_hex(),
+            both.digest_hex()
+        );
+
+        let mut explicit_false = serde_json::to_value(Policy::default_v13()).unwrap();
+        explicit_false
+            .as_object_mut()
+            .unwrap()
+            .insert("archive_ratio_budget".into(), serde_json::json!(false));
+        let validated_false = serde_json::from_value::<PolicyDocumentV13>(explicit_false)
+            .unwrap()
+            .validate()
+            .unwrap();
+        assert_eq!(
+            validated_false.digest_hex(),
+            Policy::default_v13().digest_hex()
+        );
+        assert!(!validated_false.policy().archive_ratio_budget);
+
+        let mut over_cap = Policy::default_v13();
+        over_cap.max_files = u64::from(u32::MAX) + 1;
+        assert_eq!(
+            over_cap.compile().unwrap_err().code,
+            FindingCode::PolicyUnsupported
+        );
     }
 }

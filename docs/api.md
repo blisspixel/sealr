@@ -14,7 +14,7 @@ UntrustedArchive x Policy
 Three decisions recorded ahead of the public API freeze:
 
 - `Request` is deliberately an exhaustive three-field struct — `source`, `policy`, `dest` — and stays that shape permanently. Every future operation input arrives through `ApplyOptions`, which grows additively behind builder methods. Freezing the literal-constructible request is the contract; callers may rely on `Request { source, policy, dest }` construction forever.
-- `Policy` is non-exhaustive. The supported construction pattern is the versioned default constructors plus field mutation (or a validated `PolicyDocument` or `PolicyDocumentV12`); the reserved-fields discipline anticipates additive fields, and a literal `Policy` construction outside the crate was never the supported pattern. `PolicyDocument` stays exhaustively constructible with its baseline fields. `PolicyDocumentV12` is non-exhaustive and is the document shape that carries `directory_sync`.
+- `Policy` is non-exhaustive. The supported construction pattern is the versioned default constructors plus field mutation (or a validated `PolicyDocument`, `PolicyDocumentV12`, or `PolicyDocumentV13`); the reserved-fields discipline anticipates additive fields, and a literal `Policy` construction outside the crate was never the supported pattern. `PolicyDocument` stays exhaustively constructible with its baseline fields. `PolicyDocumentV12` is non-exhaustive and adds `directory_sync`. `PolicyDocumentV13` is non-exhaustive and adds `directory_sync` and `archive_ratio_budget`.
 - `hex_sha256` and `ratio_exceeds` remain deliberate root-level utilities: external evidence tooling (including the frozen research laboratory) consumes them, and they are stable, dependency-free, and semantically frozen alongside the digests they reproduce.
 
 Error types expose accessors, not public fields; `RealizationIdentityError` now matches `MemberReadError` and `RetentionPlanError` with `code()`, `detail()`, and `path()`.
@@ -31,7 +31,7 @@ pub fn apply(req: Request<'_>) -> Outcome { ... }
 
 pub struct Request<'a> {
     pub source: Source<'a>,          // file path or borrowed bytes
-    pub policy: &'a Policy,          // sealr.policy.v1 through sealr.policy.v12
+    pub policy: &'a Policy,          // sealr.policy.v1 through sealr.policy.v13
     pub dest: Option<&'a Path>,      // Some => request Materialization
 }
 
@@ -96,9 +96,14 @@ member-read authority.
 Alpha.17 also adds [named durability controls](policy.md#named-durability-controls)
 on `Policy` and `PolicyDocument`, preserving the historical `atomic` encoding
 and its existing member-sync behavior. `Durability::DirectorySync` is separate:
-its JSON and document representation is `PolicyDocumentV12`. It is valid only
-on policy v12, syncs staged directories and the destination
-parent, and does not add a crash-recovery mode or power-loss guarantees.
+its JSON and document representation is `PolicyDocumentV12` or
+`PolicyDocumentV13`. It is valid on policy v12 and v13, syncs staged directories
+and the destination parent, and does not add a crash-recovery mode or
+power-loss guarantees. Policy v13 also adds opt-in archive-level ratio
+budgeting (`RatioScope::Archive`) through `Policy::default_v13()`,
+`PolicyDocumentV13`, and `ARCHIVE_RATIO_MEMBER_CEILING` for ZIP32 and ZIP64,
+leaving per-member enforcement unchanged on v1 through v12 and by default on
+v13.
 `FlushOnly` and `MemberSync` do not sync directories. A failed cleanup can return
 `Outcome::stage_retention`, a separate `sealr.stage-retention.v1` record.
 `recover_abandoned_stage` removes one opened directory only when that record

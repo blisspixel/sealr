@@ -733,6 +733,9 @@ fn verify_policy(policy: &PolicyMeta) -> Result<(), VerifyError> {
         "sealr:policy/default/v12" => {
             Some("ed075c44695ee5d0bedeb66c8eef87a05decf5850e91b6c6995704c9d1ba9076")
         }
+        "sealr:policy/default/v13" => {
+            Some("ae2e8381c022bdd354dc1938ae1408032ef1dd6165dcf1022ac9f659ecfb9d95")
+        }
         _ => None,
     };
     if let Some(expected) = known
@@ -1382,6 +1385,24 @@ mod tests {
         let mut changed_receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
         changed_receipt["identities"]["interpretation"]["digest"]["sha256"] = json!("0".repeat(64));
         assert!(verify_canonical_evidence(&view, &canonical(&changed_receipt), None).is_err());
+
+        let mut changed_view: serde_json::Value = serde_json::from_slice(&view).unwrap();
+        let mut changed_receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+        changed_view["policy"]["id"] = json!("sealr:policy/default/v13");
+        changed_view["policy"]["digest"]["sha256"] =
+            json!("ae2e8381c022bdd354dc1938ae1408032ef1dd6165dcf1022ac9f659ecfb9d95");
+        let changed_view = canonical(&changed_view);
+        changed_receipt["policy"]["id"] = json!("sealr:policy/default/v13");
+        changed_receipt["policy"]["digest"]["sha256"] =
+            json!("ae2e8381c022bdd354dc1938ae1408032ef1dd6165dcf1022ac9f659ecfb9d95");
+        changed_receipt["view_digest"]["sha256"] = json!(sha256_hex(&changed_view));
+        assert!(
+            verify_canonical_evidence(&changed_view, &canonical(&changed_receipt), None).is_ok()
+        );
+        changed_receipt["policy"]["digest"]["sha256"] = json!("0".repeat(64));
+        assert!(
+            verify_canonical_evidence(&changed_view, &canonical(&changed_receipt), None).is_err()
+        );
 
         let mut changed_view: serde_json::Value = serde_json::from_slice(&view).unwrap();
         let mut changed_receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();

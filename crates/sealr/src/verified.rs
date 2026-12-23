@@ -6,10 +6,12 @@ use std::sync::Arc;
 use crate::ir::{ArchiveIR, IrMember, MemberKind, MemberVerification};
 use crate::jail::jail_name;
 use crate::outcome::SourceDigest;
-use crate::policy::ResourceBudget;
+use crate::policy::{RatioScope, ResourceBudget};
 use crate::quota::QuotaState;
 use crate::snapshot::SnapshotSet;
-use crate::verification::{PayloadPlan, digest_hex, planned_payload_reader, verify_payload};
+use crate::verification::{
+    PayloadPlan, PayloadRatioPolicy, digest_hex, planned_payload_reader, verify_payload_with_ratio,
+};
 
 /// Maximum number of distinct exact paths accepted by one retention plan.
 pub const MAX_RETENTION_PATHS: usize = 64;
@@ -370,6 +372,8 @@ struct VerifiedArchiveInner {
     backend: VerifiedArchiveBackend,
     ir: ArchiveIR,
     budget: ResourceBudget,
+    ratio_scope: RatioScope,
+    archive_comp_bytes: u64,
     members_by_path: BTreeMap<String, usize>,
     retention: BTreeMap<String, RetentionEntry>,
 }
@@ -418,8 +422,12 @@ impl VerifiedArchive {
         ir: ArchiveIR,
         payloads: Vec<PayloadPlan>,
         budget: ResourceBudget,
+        ratio_scope: RatioScope,
         retention: RetentionBuild,
     ) -> Self {
+        let archive_comp_bytes = payloads
+            .iter()
+            .fold(0_u64, |acc, p| acc.saturating_add(p.compressed_size));
         let mut members_by_path = BTreeMap::new();
         for (index, member) in ir.members().iter().enumerate() {
             members_by_path.insert(member.canonical_path.clone(), index);
@@ -433,6 +441,8 @@ impl VerifiedArchive {
                 },
                 ir,
                 budget,
+                ratio_scope,
+                archive_comp_bytes,
                 members_by_path,
                 retention: retention.entries,
             }),
@@ -464,6 +474,8 @@ impl VerifiedArchive {
                 backend: VerifiedArchiveBackend::Supervised(authority),
                 ir,
                 budget,
+                ratio_scope: RatioScope::PerMember,
+                archive_comp_bytes: 0,
                 members_by_path,
                 retention: retention.entries,
             }),
@@ -628,10 +640,17 @@ impl VerifiedArchive {
                     planned_payload_reader(snapshots, &payload_spec, &member.decoded_name)
                         .map_err(|finding| member_read_error(canonical_path, &finding))?;
                 let payload = BufReader::with_capacity(64 * 1024, payload);
-                let (actual, crc, sha256) = verify_payload(
+                let ratio_policy = PayloadRatioPolicy::from_scope(
+                    self.inner.ratio_scope,
+                    self.inner.budget.max_ratio,
+                    self.inner.archive_comp_bytes,
+                    0,
+                );
+                let (actual, crc, sha256) = verify_payload_with_ratio(
                     payload,
                     payload_spec,
                     self.inner.budget,
+                    ratio_policy,
                     expected_size,
                     &mut bytes,
                 )
@@ -718,10 +737,17 @@ impl VerifiedArchive {
                     planned_payload_reader(snapshots, &payload_spec, &member.decoded_name)
                         .map_err(|finding| member_read_error(canonical_path, &finding))?;
                 let payload = BufReader::with_capacity(64 * 1024, payload);
-                let (actual, crc, sha256) = verify_payload(
+                let ratio_policy = PayloadRatioPolicy::from_scope(
+                    self.inner.ratio_scope,
+                    self.inner.budget.max_ratio,
+                    self.inner.archive_comp_bytes,
+                    0,
+                );
+                let (actual, crc, sha256) = verify_payload_with_ratio(
                     payload,
                     payload_spec,
                     self.inner.budget,
+                    ratio_policy,
                     expected_size,
                     &mut sink,
                 )

@@ -25,18 +25,21 @@ use crate::ir::{
     ZipInterpretationProfile, ZstdWrapperEvidence,
 };
 use crate::jail::{jail_name_for_profile, portable_name_violation, profile_case_fold};
-use crate::materialize::{CapabilityMaterializer, MaterializationMeta, process_member_to_file};
+use crate::materialize::{
+    CapabilityMaterializer, MaterializationMeta, MemberFileTarget, process_member_to_file,
+};
 use crate::outcome::{
     AdmissionStatus, DigestHex, EffectStatus, InterpretationStatus, SemanticAxes, SourceDigest,
     StoppingPhase, VerificationStatus, ViewCompleteness,
 };
 use crate::policy::{
     CompiledControls, POLICY_FORMAT_TAR_GNU_LONGNAME, POLICY_FORMAT_TAR_PAX,
-    POLICY_FORMAT_TAR_USTAR, Policy, ResourceBudget, hex_sha256, ratio_exceeds,
+    POLICY_FORMAT_TAR_USTAR, Policy, RatioScope, ResourceBudget, hex_sha256, ratio_exceeds,
 };
 use crate::quota::{QuotaError, QuotaState};
 use crate::ratio::{
-    DerivedDecodeCap, MAX_EXCLUDED_TAR_FRAMING, derived_tar_decode_cap, derived_tar_ratio_numerator,
+    DerivedDecodeCap, MAX_EXCLUDED_TAR_FRAMING, archive_member_sanity_ceiling,
+    derived_tar_decode_cap, derived_tar_ratio_numerator,
 };
 use crate::sevenz;
 use crate::snapshot::{
@@ -46,7 +49,9 @@ use crate::snapshot::{
 use crate::tar;
 use crate::tar_gnu;
 use crate::tar_pax;
-use crate::verification::{PayloadPlan, digest_hex, planned_payload_reader, verify_payload};
+use crate::verification::{
+    PayloadPlan, PayloadRatioPolicy, digest_hex, planned_payload_reader, verify_payload_with_ratio,
+};
 use crate::verified::{RetentionBuild, RetentionPlan, VerifiedArchive};
 use crate::zip::{self, ZipMember};
 use crate::{bzip2, bzip2::Bzip2ErrorKind};
@@ -2050,6 +2055,7 @@ fn apply_sevenz_with_options(
         payloads,
         findings,
         budget,
+        ratio_scope: RatioScope::PerMember,
         member_sync: controls.effect.member_sync,
         directory_sync: controls.effect.directory_sync,
         source_digest,
@@ -2735,6 +2741,7 @@ fn plan_tar_domains(
         payloads,
         findings,
         budget,
+        ratio_scope: RatioScope::PerMember,
         member_sync: controls.effect.member_sync,
         directory_sync: controls.effect.directory_sync,
         source_digest,
@@ -3054,6 +3061,7 @@ fn plan_tar_pax(
         payloads,
         findings,
         budget,
+        ratio_scope: RatioScope::PerMember,
         member_sync: controls.effect.member_sync,
         directory_sync: controls.effect.directory_sync,
         source_digest,
@@ -3324,6 +3332,7 @@ fn plan_tar_gnu_longname(
         payloads,
         findings,
         budget,
+        ratio_scope: RatioScope::PerMember,
         member_sync: controls.effect.member_sync,
         directory_sync: controls.effect.directory_sync,
         source_digest,
@@ -3697,6 +3706,8 @@ fn plan_snapshot<'a>(snapshot: SourceSnapshot<'a>, context: PlanningContext) -> 
     let mut dest_seen: BTreeMap<String, bool> = BTreeMap::new();
     let mut fold_seen: BTreeMap<String, bool> = BTreeMap::new();
     let mut declared_total = QuotaState::new(budget.max_total_bytes);
+    let mut declared_comp_total = 0_u64;
+    let ratio_scope = controls.ratio_scope();
 
     for member in parsed.members {
         if (member.flags & ZIP_ENCRYPTION_FLAGS) != 0 {
@@ -3729,20 +3740,50 @@ fn plan_snapshot<'a>(snapshot: SourceSnapshot<'a>, context: PlanningContext) -> 
             );
             continue;
         }
-        if let Some(max_ratio) = budget.max_ratio
-            && ratio_exceeds(member.uncomp_size, member.comp_size, max_ratio)
-        {
-            findings.push(
-                Finding::error(
-                    FindingCode::QuotaRatio,
-                    format!(
-                        "declared {}:{} exceeds {max_ratio}:1",
-                        member.uncomp_size, member.comp_size
-                    ),
-                )
-                .on(&member.name),
-            );
-            continue;
+        if let Some(max_ratio) = budget.max_ratio {
+            match ratio_scope {
+                RatioScope::PerMember => {
+                    if ratio_exceeds(member.uncomp_size, member.comp_size, max_ratio) {
+                        findings.push(
+                            Finding::error(
+                                FindingCode::QuotaRatio,
+                                format!(
+                                    "declared {}:{} exceeds {max_ratio}:1",
+                                    member.uncomp_size, member.comp_size
+                                ),
+                            )
+                            .on(&member.name),
+                        );
+                        continue;
+                    }
+                }
+                RatioScope::Archive => {
+                    let ceiling = archive_member_sanity_ceiling(max_ratio);
+                    if ratio_exceeds(member.uncomp_size, member.comp_size, ceiling) {
+                        findings.push(
+                            Finding::error(
+                                FindingCode::QuotaRatio,
+                                format!(
+                                    "declared {}:{} exceeds per-member sanity ceiling {ceiling}:1",
+                                    member.uncomp_size, member.comp_size
+                                ),
+                            )
+                            .on(&member.name),
+                        );
+                        continue;
+                    }
+                }
+            }
+        }
+        match declared_comp_total.checked_add(member.comp_size) {
+            Some(total) => declared_comp_total = total,
+            None => {
+                findings.push(Finding::error(
+                    FindingCode::QuotaOverflow,
+                    "declared compressed total overflowed u64",
+                ));
+                break;
+            }
         }
         match declared_total.consume(member.uncomp_size) {
             Ok(_) => {}
@@ -3835,6 +3876,23 @@ fn plan_snapshot<'a>(snapshot: SourceSnapshot<'a>, context: PlanningContext) -> 
             }
             Err(finding) => findings.push(finding),
         }
+    }
+
+    if ratio_scope == RatioScope::Archive
+        && let Some(max_ratio) = budget.max_ratio
+        && !findings
+            .iter()
+            .any(|finding| finding.severity == Severity::Error)
+        && ratio_exceeds(declared_total.used(), declared_comp_total, max_ratio)
+    {
+        findings.push(Finding::error(
+            FindingCode::QuotaRatio,
+            format!(
+                "declared archive total {}:{} exceeds {max_ratio}:1",
+                declared_total.used(),
+                declared_comp_total
+            ),
+        ));
     }
 
     if findings
@@ -3952,6 +4010,7 @@ fn apply_inner(
         payloads,
         findings,
         budget,
+        ratio_scope: controls.ratio_scope(),
         member_sync,
         directory_sync,
         source_digest,
@@ -3969,6 +4028,7 @@ struct ReadyArchive<'a> {
     payloads: Vec<PayloadPlan>,
     findings: Vec<Finding>,
     budget: ResourceBudget,
+    ratio_scope: RatioScope,
     member_sync: bool,
     directory_sync: bool,
     source_digest: SourceDigest,
@@ -4443,6 +4503,7 @@ fn execute_ready_archive(
         payloads,
         mut findings,
         budget,
+        ratio_scope,
         member_sync,
         directory_sync,
         source_digest,
@@ -4548,6 +4609,43 @@ fn execute_ready_archive(
         },
     };
     let write = stage.is_some();
+    let archive_comp_bytes = if ratio_scope == RatioScope::Archive {
+        let mut total = 0_u64;
+        for payload_spec in &payloads {
+            total = match total.checked_add(payload_spec.compressed_size) {
+                Some(sum) => sum,
+                None => {
+                    let finding = Finding::error(
+                        FindingCode::QuotaOverflow,
+                        "archive compressed total overflowed u64",
+                    );
+                    findings.push(finding.clone());
+                    materialization = abort_and_report(&mut stage, &mut findings, materialization);
+                    return Ok(with_ir(
+                        finish(
+                            (snapshot.path_owned(), source_digest, snapshot.kind()),
+                            magic,
+                            policy,
+                            findings,
+                            members_view,
+                            materialization,
+                            SemanticAxes::admitted_verification_stop(
+                                0,
+                                planned_count,
+                                &finding,
+                                write,
+                            ),
+                            identities_base.clone(),
+                        ),
+                        ir,
+                    ));
+                }
+            };
+        }
+        total
+    } else {
+        0
+    };
 
     for (index, payload_spec) in payloads.iter().copied().enumerate() {
         if matches!(ir.members[index].kind, MemberKind::Directory) {
@@ -4622,6 +4720,12 @@ fn execute_ready_archive(
         };
         let payload = BufReader::with_capacity(64 * 1024, payload);
         let remaining = actual_total.remaining();
+        let ratio_policy = PayloadRatioPolicy::from_scope(
+            ratio_scope,
+            budget.max_ratio,
+            archive_comp_bytes,
+            actual_total.used(),
+        );
         let processed = if let Some(stage) = stage.as_ref() {
             stage
                 .create_file(&ir.members[index].components)
@@ -4630,18 +4734,35 @@ fn execute_ready_archive(
                         payload,
                         payload_spec,
                         budget,
+                        ratio_policy,
                         remaining,
-                        member_sync,
-                        capture.as_mut(),
-                        file,
+                        MemberFileTarget {
+                            file,
+                            sync: member_sync,
+                            capture: capture.as_mut(),
+                        },
                     )
                 })
         } else {
             match capture.as_mut() {
-                Some(bytes) => verify_payload(payload, payload_spec, budget, remaining, bytes),
+                Some(bytes) => verify_payload_with_ratio(
+                    payload,
+                    payload_spec,
+                    budget,
+                    ratio_policy,
+                    remaining,
+                    bytes,
+                ),
                 None => {
                     let mut sink = io::sink();
-                    verify_payload(payload, payload_spec, budget, remaining, &mut sink)
+                    verify_payload_with_ratio(
+                        payload,
+                        payload_spec,
+                        budget,
+                        ratio_policy,
+                        remaining,
+                        &mut sink,
+                    )
                 }
             }
         };
@@ -4766,6 +4887,7 @@ fn execute_ready_archive(
                 ir,
                 payloads.clone(),
                 budget,
+                ratio_scope,
                 retention,
             );
             return Ok(with_verified_archive(
@@ -4793,6 +4915,7 @@ fn execute_ready_archive(
                 ir,
                 payloads.clone(),
                 budget,
+                ratio_scope,
                 retention,
             );
             return Ok(with_verified_archive(
@@ -4824,6 +4947,7 @@ fn execute_ready_archive(
         ir,
         payloads,
         budget,
+        ratio_scope,
         retention,
     );
     Ok(with_verified_archive(
@@ -5802,6 +5926,7 @@ mod tar_gzip_ready_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::verification::verify_payload;
     use ::zip::write::SimpleFileOptions;
     use ::zip::{CompressionMethod, ZipWriter};
     use std::io::{Cursor, Read, Write};

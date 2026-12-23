@@ -119,6 +119,10 @@
     {
       "id": "sealr:policy/default/v12",
       "class": "preview"
+    },
+    {
+      "id": "sealr:policy/default/v13",
+      "class": "preview"
     }
   ],
   "identities": [

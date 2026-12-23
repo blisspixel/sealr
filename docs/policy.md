@@ -3,10 +3,12 @@
 Policy is an input to `apply()` and is bound into every receipt by id and SHA-256 digest. Caps and behavioral choices must not live only in command-line state.
 
 The implemented pre-release schemas are `sealr.policy.v1` through
-`sealr.policy.v12`. Rust callers may use the versioned `Policy` constructors or
-deserialize `PolicyDocumentV12` and call `validate()`. `PolicyDocument` keeps
+`sealr.policy.v13`. Rust callers may use the versioned `Policy` constructors or
+deserialize `PolicyDocumentV13` and call `validate()`. `PolicyDocument` keeps
 the original exhaustive fields and accepts the same JSON only when
-`directory_sync` is absent. Both document types reject unknown fields,
+`directory_sync` and `archive_ratio_budget` are absent. `PolicyDocumentV12` adds
+optional `directory_sync` and accepts the same JSON only when
+`archive_ratio_budget` is absent. All document types reject unknown fields,
 unsupported schemas and vocabulary, noncanonical format sets, and caps above
 the double-safe integer ceiling before producing a `ValidatedPolicy`. The CLI `--policy` path applies that same
 validation before archive access. The validated policy retains the caller's
@@ -57,16 +59,20 @@ by the supervisor. There is no independent operation-options override and no
 CLI flag.
 
 `PolicyDocument` accepts the historical JSON `atomic` field and does not have
-a `directory_sync` field. `PolicyDocumentV12` accepts that same document plus
-the optional `directory_sync` field. An additional or replacement JSON
-`durability` key is rejected as an unknown field on both types. A Rust caller
-may select `FlushOnly` or `MemberSync` on either parsed document before calling
-`validate()`. `DirectorySync` is selected on `PolicyDocumentV12`. Passing it to
-`PolicyDocument::set_durability` or `with_durability` panics instead of keeping
-only member sync. This does not bypass any policy validation.
-`ValidatedPolicy` remains immutable. To change a validated selection, take the
-policy with `into_policy()`, change its mode, and call `ValidatedPolicy::new()`
-to validate and compute the new digest.
+`directory_sync` or `archive_ratio_budget` fields. `PolicyDocumentV12` accepts
+that same document plus the optional `directory_sync` field. `PolicyDocumentV13`
+accepts that same document plus optional `directory_sync` and
+`archive_ratio_budget` fields. An additional or replacement JSON `durability`
+or `ratio_scope` key is rejected as an unknown field on all three types. A Rust
+caller may select `FlushOnly` or `MemberSync` on any parsed document before
+calling `validate()`. `DirectorySync` is selected on `PolicyDocumentV12` or
+`PolicyDocumentV13`. Passing it to `PolicyDocument::set_durability` or
+`with_durability` panics instead of keeping only member sync.
+`RatioScope::Archive` is selected on `PolicyDocumentV13` using `ratio_scope`,
+`set_ratio_scope`, or `with_ratio_scope`. This does not bypass any policy
+validation. `ValidatedPolicy` remains immutable. To change a validated
+selection, take the policy with `into_policy()`, change its mode, and call
+`ValidatedPolicy::new()` to validate and compute the new digest.
 
 The four public [durability migration tests](../crates/sealr/tests/durability_migration.rs)
 bind these selections to legacy encoding parity across all supported schemas,
@@ -229,23 +235,30 @@ Its exact digest is `afa0aeb04ceca00706b31dfd250216a87f2af0ada6e98d3815873de0d15
 
 `Policy::default_v12().with_durability(Durability::DirectorySync)` is the directory-sync selection. Its digest is `e7f469f14f0bdfdad481b3971e2be89a079905de825cf2003a0b1d5d45627b7b`. v1 through v11 reject that selection. The CLI continues to use `Policy::default_v11()` for Copy-only 7z. Callers that want directory sync pass v12 JSON or the Rust constructor above.
 
+## Archive-level ratio budget default v13
+
+`Policy::default_v13()` preserves the v12 formats and resource controls. It changes the schema and id to `sealr.policy.v13` and `sealr:policy/default/v13`. It does not add a format. Its defaults remain flush-only durability and per-member ratio enforcement (`RatioScope::PerMember`), so its canonical JSON omits `directory_sync` and `archive_ratio_budget`. Its exact digest is `ae2e8381c022bdd354dc1938ae1408032ef1dd6165dcf1022ac9f659ecfb9d95`.
+
+`Policy::default_v13().with_ratio_scope(RatioScope::Archive)` opts in to archive-level ratio budgeting (`sealr.policy.v13` with `"archive_ratio_budget": true`). Its digest is `0a0ada222aff8ae7a937cf4424f3c96c34235b4af6d0f4d83373e640644dca6f`. v1 through v12 reject that selection (`policy.unsupported`). When archive-level ratio budgeting is active for ZIP32 or ZIP64, total decompressed payload across admitted members is bounded against total compressed payload (`archive_comp * max_ratio`, or `0` when `archive_comp == 0`), while each individual member remains bounded by `max(max_ratio, ARCHIVE_RATIO_MEMBER_CEILING)` (`1_032`, Deflate's theoretical maximum compression factor) so sparse bombs cannot hide inside large compressed archives. On Linux, `apply_supervised` refuses `RatioScope::Archive` with `SupervisionErrorKind::IsolationUnavailable` rather than falling back to host execution. Non-ZIP formats keep per-member ratio enforcement. Callers that want archive-level ratio budgeting pass v13 JSON or the Rust constructor above.
+
 ## Enforced fields
 
 | Field | Current behavior |
 |---|---|
-| `formats` | Policy v1 must equal `["zip"]`. Policy v2 accepts canonical nonempty subsets of `["zip", "tar-ustar"]`. Policy v3 accepts canonical nonempty subsets of `["zip", "zip64", "tar-ustar"]`. Policy v4 accepts canonical nonempty subsets of `["zip", "zip64", "tar-ustar", "tar-gzip-ustar"]`. Policy v5 adds `"tar-pax"`, policy v6 adds `"tar-gnu-longname"`, policy v7 adds `"tar-gzip-pax"` and `"tar-gzip-gnu-longname"`, policy v8 adds `"tar-zstd-ustar"`, policy v9 adds `"tar-xz-ustar"`, policy v10 adds `"tar-bzip2-ustar"`, and policy v11 adds `"7z-copy"`, each accepting canonical nonempty subsets of its list. The explicitly selected format must be present; authorization never implies format detection or fallback. |
+| `formats` | Policy v1 must equal `["zip"]`. Policy v2 accepts canonical nonempty subsets of `["zip", "tar-ustar"]`. Policy v3 accepts canonical nonempty subsets of `["zip", "zip64", "tar-ustar"]`. Policy v4 accepts canonical nonempty subsets of `["zip", "zip64", "tar-ustar", "tar-gzip-ustar"]`. Policy v5 adds `"tar-pax"`, policy v6 adds `"tar-gnu-longname"`, policy v7 adds `"tar-gzip-pax"` and `"tar-gzip-gnu-longname"`, policy v8 adds `"tar-zstd-ustar"`, policy v9 adds `"tar-xz-ustar"`, policy v10 adds `"tar-bzip2-ustar"`, and policy v11 adds `"7z-copy"`, each accepting canonical nonempty subsets of its list. Policy v12 and v13 preserve the v11 list. The explicitly selected format must be present; authorization never implies format detection or fallback. |
 | `max_archive_bytes` | Bounds path reads and borrowed byte inputs before parsing. Path reads use a capped reader so file growth cannot exceed the cap. |
-| `max_derived_archive_bytes` | Policy v4 through v12 only. Bounds the immutable decoded TAR while a gzip, zstd, xz, or bzip2 wrapper is consumed. It is separate from the original source, member, and total extracted-byte caps. Policies v5 through v12 preserve the field even when a raw dialect or container is selected so compiled controls do not drift. |
-| `max_files` | Checked against both format-declared counts where present and the number of members actually parsed. A false low ZIP EOCD count cannot authorize member-vector growth beyond the cap. Policy v2 through v12 cap the configured value at `u32::MAX` because their multi-format identity encodings bind the count as `u32`. Policy v1 preserves the Alpha.8 constructor language; ZIP32 itself bounds actual member counts below that encoding limit. |
+| `max_derived_archive_bytes` | Policy v4 through v13 only. Bounds the immutable decoded TAR while a gzip, zstd, xz, or bzip2 wrapper is consumed. It is separate from the original source, member, and total extracted-byte caps. Policies v5 through v13 preserve the field even when a raw dialect or container is selected so compiled controls do not drift. |
+| `max_files` | Checked against both format-declared counts where present and the number of members actually parsed. A false low ZIP EOCD count cannot authorize member-vector growth beyond the cap. Policy v2 through v13 cap the configured value at `u32::MAX` because their multi-format identity encodings bind the count as `u32`. Policy v1 preserves the Alpha.8 constructor language; ZIP32 itself bounds actual member counts below that encoding limit. |
 | `max_member_bytes` | Checked against declared size and actual bytes while expanding. |
 | `max_total_bytes` | Checked against declared total and actual running total. |
-| `max_ratio` | Integer uncompressed:compressed bound, compared with widened `u128` arithmetic. The default `100` rejects when uncompressed bytes strictly exceed `100 ×` compressed bytes. `null` disables the ratio check. `0` is not “off”: any positive expansion with a positive compressed size fails. A member with uncompressed size `> 0` and compressed size `0` is an infinite ratio. For a derived TAR, the numerator omits the verified 1024-byte terminator and the verified all-zero bytes that finish the 10240-byte record containing the end of that terminator (at most 10,752 bytes for block-aligned TAR when the terminator straddles a record boundary). Member payloads, headers, per-member block padding, and trailing zeros past that record stay charged. |
+| `max_ratio` | Integer uncompressed:compressed bound, compared with widened `u128` arithmetic. The default `100` rejects when uncompressed bytes strictly exceed `100 ×` compressed bytes in the default per-member scope (`RatioScope::PerMember`). Under `RatioScope::Archive` on policy v13 for ZIP32 and ZIP64, the running decompressed total across members is checked against the archive's compressed payload (`archive_comp × max_ratio`), and each individual member is checked against `max(max_ratio, 1_032)`. `null` disables both checks. `0` is not “off”: any positive expansion with a positive compressed size fails. A member with uncompressed size `> 0` and compressed size `0` (or positive expansion when archive compressed size is `0`) is an infinite ratio. For a derived TAR, the numerator omits the verified 1024-byte terminator and the verified all-zero bytes that finish the 10240-byte record containing the end of that terminator (at most 10,752 bytes for block-aligned TAR when the terminator straddles a record boundary). Member payloads, headers, per-member block padding, and trailing zeros past that record stay charged. |
 | `max_path_depth` | Checked after rejecting backslashes and removing dot components. |
 | `max_metadata_bytes` | Bounds format-specific structural metadata. For ZIP this includes the central directory, EOCD comment, and referenced local name and extra bytes. For raw ustar it bounds admitted headers before trailing zero record padding is scanned. For every gzip-, zstd-, xz-, or bzip2-wrapped selection it cumulatively bounds the wrapper's structural bytes (headers, trailers, for xz the block headers, padding, checks, index, and footer, and for bzip2 the bit-granular block frames and padded footer rounded up to whole bytes) plus the inner dialect's structural metadata. For the 7z container it bounds the signature plus next header before the header is read. For raw PAX it additionally includes every extension payload and its zero padding; for raw GNU long-name it includes every carrier header and payload. |
 | `overwrite` | Existing destinations are refused. Replacement is not implemented even if a caller mutates this field. |
 | `encrypted` | Only `"deny"` compiles. Admission rejects traditional encryption bit 0, strong-encryption bit 6, and masked-header bit 13 even when LFH and CDH flags agree. |
 | `atomic` | Historical JSON and Rust backing field for flush-only and member-file sync. `false` selects `Durability::FlushOnly`; `true` without `directory_sync` selects `Durability::MemberSync`. Both modes retain private staging and native no-replace publication. The field and its position remain unchanged to preserve existing policy bytes and digests. Neither mode implements directory syncing or power-loss durability. Process death at publication is `sealr.publication-crash.v1`, not a change to these modes. |
-| `directory_sync` | Optional JSON field after `atomic`, omitted when false. Valid only on policy v12, and only when `atomic` is `true`. `true` selects `Durability::DirectorySync`. A present value on v1 through v11 is `policy.unsupported`. The supervisor syncs staged directories before publication and the destination parent after the rename. A failed parent sync does not claim `directory-sync`. This selection is not power-loss durability. Process death around the rename is the separate publication-crash contract. |
+| `directory_sync` | Optional JSON field after `atomic`, omitted when false. Valid only on policy v12 and v13, and only when `atomic` is `true`. `true` selects `Durability::DirectorySync`. A present value on v1 through v11 is `policy.unsupported`. The supervisor syncs staged directories before publication and the destination parent after the rename. A failed parent sync does not claim `directory-sync`. This selection is not power-loss durability. Process death around the rename is the separate publication-crash contract. |
+| `archive_ratio_budget` | Optional JSON field after `directory_sync`, omitted when false. Valid only on policy v13. `true` selects `RatioScope::Archive`, enforcing `max_ratio` against the running archive-total uncompressed bytes over archive compressed bytes while keeping a `max(max_ratio, 1_032)` per-member sanity ceiling for ZIP32 and ZIP64. A present value on v1 through v12 is `policy.unsupported`. |
 
 ## Reserved fields
 

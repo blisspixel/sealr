@@ -197,6 +197,21 @@
       "nonclaim": "Monotonicity from compressed_len to a strictly larger source_len relies on integer multiplication monotonicity applied to the proved u128 identity rather than two distinct symbolic 64x64 multipliers in one SAT formula. This does not prove codec output sizes, wrapper framing, or archive admission."
     },
     {
+      "id": "ratio.archive-budget.v1",
+      "symbol": "ratio::kani_proofs::archive_ratio_exceeds_matches_wide_oracle",
+      "domain": [
+        "prior_uncomp: every u64 value",
+        "member_uncomp: every u64 value",
+        "archive_comp: every u64 value",
+        "max_ratio: every u64 value"
+      ],
+      "assumptions": [],
+      "unwind_bound": 1,
+      "solver": "kissat",
+      "property": "archive_ratio_exceeds agrees with widened u128 addition and multiplication across all u64 sums and products, including zero archive_comp and u64 sum overflow, and archive_member_sanity_ceiling returns 0 when max_ratio is 0 and at least max(max_ratio, 1032) otherwise.",
+      "nonclaim": "This does not prove ZIP central-directory summation, streaming member verification, policy compilation, or archive admission."
+    },
+    {
       "id": "quota.atomic-consume.v1",
       "symbol": "quota::kani_proofs::quota_consume_matches_wide_oracle_and_is_atomic",
       "domain": [

@@ -1,5 +1,26 @@
 //! Pure compression-ratio comparison.
 
+/// Theoretical maximum expansion ceiling for raw Deflate streams (1032:1).
+///
+/// Used as the per-member sanity ceiling when [`crate::RatioScope::Archive`] is
+/// selected on `sealr.policy.v13`.
+pub const ARCHIVE_RATIO_MEMBER_CEILING: u64 = 1_032;
+
+/// Per-member sanity ceiling paired with an archive-level ratio budget.
+///
+/// `max_ratio == 0` stays `0` so any positive uncompressed byte is still
+/// refused. Positive budgets enforce at least [`ARCHIVE_RATIO_MEMBER_CEILING`],
+/// or `max_ratio` itself when configured higher.
+pub(crate) const fn archive_member_sanity_ceiling(max_ratio: u64) -> u64 {
+    if max_ratio == 0 {
+        0
+    } else if max_ratio > ARCHIVE_RATIO_MEMBER_CEILING {
+        max_ratio
+    } else {
+        ARCHIVE_RATIO_MEMBER_CEILING
+    }
+}
+
 /// Strict greater-than comparison of uncompressed/compressed against `max_ratio`.
 ///
 /// `uncomp == max_ratio * comp` passes. `comp == 0` is infinite when `uncomp > 0`
@@ -12,6 +33,25 @@ pub fn ratio_exceeds(uncomp: u64, comp: u64, max_ratio: u64) -> bool {
     // The product of two u64 values always fits in u128 exactly.
     let product = u128::from(max_ratio) * u128::from(comp);
     u128::from(uncomp) > product
+}
+
+/// Strict greater-than comparison of cumulative archive uncompressed bytes
+/// (`prior_uncomp + member_uncomp`) divided by total compressed bytes
+/// (`archive_comp`) against `max_ratio`.
+///
+/// Performed in widened `u128` arithmetic so neither sum nor product overflows.
+pub(crate) fn archive_ratio_exceeds(
+    prior_uncomp: u64,
+    member_uncomp: u64,
+    archive_comp: u64,
+    max_ratio: u64,
+) -> bool {
+    let total_uncomp = u128::from(prior_uncomp) + u128::from(member_uncomp);
+    if archive_comp == 0 {
+        return total_uncomp > 0;
+    }
+    let product = u128::from(max_ratio) * u128::from(archive_comp);
+    total_uncomp > product
 }
 
 /// POSIX/GNU tar write records. GNU tar's default blocking factor is 20.
@@ -197,6 +237,38 @@ mod kani_proofs {
             assert!(decoded_len <= cap.limit);
         }
     }
+
+    #[kani::proof]
+    #[kani::solver(kissat)]
+    fn archive_ratio_exceeds_matches_wide_oracle() {
+        let prior_uncomp: u64 = kani::any();
+        let member_uncomp: u64 = kani::any();
+        let archive_comp: u64 = kani::any();
+        let max_ratio: u64 = kani::any();
+
+        let total_uncomp = u128::from(prior_uncomp) + u128::from(member_uncomp);
+        let expected = if archive_comp == 0 {
+            total_uncomp > 0
+        } else {
+            let max_allowed = max_ratio
+                .checked_mul(archive_comp)
+                .map(u128::from)
+                .unwrap_or_else(|| u128::from(max_ratio) * u128::from(archive_comp));
+            total_uncomp > max_allowed
+        };
+        assert_eq!(
+            archive_ratio_exceeds(prior_uncomp, member_uncomp, archive_comp, max_ratio),
+            expected
+        );
+
+        let ceiling = archive_member_sanity_ceiling(max_ratio);
+        if max_ratio == 0 {
+            assert_eq!(ceiling, 0);
+        } else {
+            assert!(ceiling >= ARCHIVE_RATIO_MEMBER_CEILING);
+            assert!(ceiling >= max_ratio);
+        }
+    }
 }
 
 #[cfg(test)]
@@ -339,5 +411,25 @@ mod tests {
                 ratio_bound: None,
             }
         );
+    }
+
+    #[test]
+    fn archive_ratio_exceeds_and_member_sanity_ceiling_boundaries() {
+        assert_eq!(archive_member_sanity_ceiling(0), 0);
+        assert_eq!(
+            archive_member_sanity_ceiling(1),
+            ARCHIVE_RATIO_MEMBER_CEILING
+        );
+        assert_eq!(archive_member_sanity_ceiling(100), 1_032);
+        assert_eq!(archive_member_sanity_ceiling(1_032), 1_032);
+        assert_eq!(archive_member_sanity_ceiling(2_000), 2_000);
+
+        assert!(!archive_ratio_exceeds(0, 0, 0, 100));
+        assert!(archive_ratio_exceeds(0, 1, 0, 100));
+        assert!(archive_ratio_exceeds(1, 0, 0, 0));
+        assert!(!archive_ratio_exceeds(400, 600, 10, 100));
+        assert!(archive_ratio_exceeds(400, 601, 10, 100));
+        assert!(!archive_ratio_exceeds(u64::MAX, u64::MAX, u64::MAX, 2));
+        assert!(archive_ratio_exceeds(u64::MAX, u64::MAX, u64::MAX, 1));
     }
 }
