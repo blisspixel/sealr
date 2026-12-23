@@ -108,7 +108,7 @@ enum CliCommand {
         #[arg(long)]
         dest: PathBuf,
     },
-    /// Check for or install an authenticated GitHub release
+    /// Check for or install an authenticated GitHub release (requires signed-in gh)
     Update {
         #[command(flatten)]
         args: update::UpdateArgs,

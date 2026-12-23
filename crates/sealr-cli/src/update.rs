@@ -36,6 +36,10 @@ const MAX_HELPER_BYTES: u64 = 64 * 1024 * 1024;
 static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
 
 #[derive(Args, Debug, Clone)]
+#[command(
+    long_about = "Check for or install an authenticated GitHub release.\n\nRequires GitHub CLI (gh) installed and signed in (run \"gh auth login\" or set GH_TOKEN) for both --check and install.",
+    after_help = "Prerequisite:\n  GitHub CLI (gh) must be installed and signed in via\n  \"gh auth login\" or GH_TOKEN for both --check and install.\n  Manual verification: docs/release-verification.md"
+)]
 pub struct UpdateArgs {
     /// Check for a newer published release without modifying any files
     #[arg(long)]
@@ -589,6 +593,43 @@ enum GhExecError {
     Spawn(String),
 }
 
+fn format_exit_status(code: Option<i32>) -> String {
+    match code {
+        Some(value) => format!("exit {value}"),
+        None => "terminated by signal".to_owned(),
+    }
+}
+
+fn is_gh_auth_required(output: &GhOutput) -> bool {
+    if output.code == Some(4) {
+        return true;
+    }
+    let lower = output.stderr.to_ascii_lowercase();
+    lower.contains("gh auth login")
+        || lower.contains("not logged into")
+        || lower.contains("authentication required")
+}
+
+fn format_gh_command_failure(operation: &str, auth_subject: &str, output: &GhOutput) -> String {
+    if is_gh_auth_required(output) {
+        return format!(
+            "{auth_subject} needs a signed-in GitHub CLI: run \"gh auth login\" or set GH_TOKEN"
+        );
+    }
+    let stderr_clean = sanitize_diagnostic(&output.stderr);
+    let detail = if stderr_clean.is_empty() {
+        sanitize_diagnostic(&String::from_utf8_lossy(&output.stdout))
+    } else {
+        stderr_clean
+    };
+    let status = format_exit_status(output.code);
+    if detail.is_empty() {
+        format!("{operation} failed ({status})")
+    } else {
+        format!("{operation} failed ({status}): {detail}")
+    }
+}
+
 impl UpdateBackend for GhBackend {
     fn list_releases(&self) -> Result<Vec<GitHubRelease>, String> {
         let endpoint = format!("repos/{REPOSITORY}/releases?per_page=100");
@@ -616,10 +657,10 @@ impl UpdateBackend for GhBackend {
                 GhExecError::Spawn(detail) => format!("failed to invoke gh api: {detail}"),
             })?;
         if !output.success {
-            return Err(format!(
-                "gh api release lookup failed (exit {:?}): {}",
-                output.code,
-                sanitize_diagnostic(&output.stderr)
+            return Err(format_gh_command_failure(
+                "gh api release lookup",
+                "release lookup",
+                &output,
             ));
         }
         parse_releases_json(&output.stdout)
@@ -650,10 +691,10 @@ impl UpdateBackend for GhBackend {
                 GhExecError::Spawn(detail) => format!("failed to invoke gh api: {detail}"),
             })?;
         if !output.success {
-            return Err(format!(
-                "could not resolve release tag commit for {canonical_tag} (exit {:?}): {}",
-                output.code,
-                sanitize_diagnostic(&output.stderr)
+            return Err(format_gh_command_failure(
+                &format!("could not resolve release tag commit for {canonical_tag}"),
+                &format!("release tag commit lookup for {canonical_tag}"),
+                &output,
             ));
         }
         #[derive(Deserialize)]
@@ -694,10 +735,10 @@ impl UpdateBackend for GhBackend {
                 }
             })?;
         if !output.success {
-            return Err(format!(
-                "gh release download failed for {asset_name} (exit {:?}): {}",
-                output.code,
-                sanitize_diagnostic(&output.stderr)
+            return Err(format_gh_command_failure(
+                &format!("gh release download for {asset_name}"),
+                &format!("downloading {asset_name}"),
+                &output,
             ));
         }
         Ok(())
@@ -3484,5 +3525,78 @@ mod tests {
             classify_gh_attestation_error("verification failed: signer workflow mismatch"),
             ProvenanceError::Invalid(_)
         ));
+    }
+
+    #[test]
+    fn exit_status_and_gh_auth_failures_format_without_debug_option_or_raw_banner() {
+        assert_eq!(format_exit_status(Some(4)), "exit 4");
+        assert_eq!(format_exit_status(Some(1)), "exit 1");
+        assert_eq!(format_exit_status(None), "terminated by signal");
+
+        let auth_output = GhOutput {
+            success: false,
+            code: Some(4),
+            stdout: Vec::new(),
+            stderr: "To get started with GitHub CLI, please run:  gh auth login\nAlternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.\n".to_owned(),
+        };
+        let auth_msg =
+            format_gh_command_failure("gh api release lookup", "release lookup", &auth_output);
+        assert!(
+            auth_msg.contains("needs a signed-in GitHub CLI"),
+            "{auth_msg}"
+        );
+        assert!(auth_msg.contains("gh auth login"), "{auth_msg}");
+        assert!(auth_msg.contains("GH_TOKEN"), "{auth_msg}");
+        assert!(!auth_msg.contains("Some("), "{auth_msg}");
+        assert!(
+            !auth_msg.contains("To get started with GitHub CLI"),
+            "{auth_msg}"
+        );
+
+        let auth_banner_exit1 = GhOutput {
+            success: false,
+            code: Some(1),
+            stdout: Vec::new(),
+            stderr: "You are not logged into any GitHub hosts. To log in, run: gh auth login"
+                .to_owned(),
+        };
+        let banner_msg = format_gh_command_failure(
+            "gh api release lookup",
+            "release lookup",
+            &auth_banner_exit1,
+        );
+        assert!(
+            banner_msg.contains("needs a signed-in GitHub CLI"),
+            "{banner_msg}"
+        );
+        assert!(!banner_msg.contains("Some("), "{banner_msg}");
+
+        let err_output = GhOutput {
+            success: false,
+            code: Some(1),
+            stdout: Vec::new(),
+            stderr: "HTTP 502: Bad Gateway".to_owned(),
+        };
+        let err_msg =
+            format_gh_command_failure("gh api release lookup", "release lookup", &err_output);
+        assert_eq!(
+            err_msg,
+            "gh api release lookup failed (exit 1): HTTP 502: Bad Gateway"
+        );
+        assert!(!err_msg.contains("Some("), "{err_msg}");
+
+        let signal_output = GhOutput {
+            success: false,
+            code: None,
+            stdout: Vec::new(),
+            stderr: String::new(),
+        };
+        let signal_msg =
+            format_gh_command_failure("gh api release lookup", "release lookup", &signal_output);
+        assert_eq!(
+            signal_msg,
+            "gh api release lookup failed (terminated by signal)"
+        );
+        assert!(!signal_msg.contains("None"), "{signal_msg}");
     }
 }

@@ -91,6 +91,15 @@ fn main() -> ExitCode {
     }
 
     match args.first().map(String::as_str) {
+        Some("api") if fs::read_to_string(scenario.join("api.mode")).ok().as_deref().map(str::trim) == Some("auth-exit-4") => {
+            eprintln!("To get started with GitHub CLI, please run:  gh auth login");
+            eprintln!("Alternatively, populate the GH_TOKEN environment variable with a GitHub API authentication token.");
+            ExitCode::from(4)
+        }
+        Some("api") if fs::read_to_string(scenario.join("api.mode")).ok().as_deref().map(str::trim) == Some("http-502") => {
+            eprintln!("HTTP 502: Bad Gateway");
+            ExitCode::from(1)
+        }
         Some("api") => {
             let endpoint = args.last().map(String::as_str).unwrap_or("");
             if endpoint.contains("/releases") {
@@ -1137,6 +1146,80 @@ fn missing_gh_binary_fails_cleanly_with_manual_verification_guidance() {
     assert!(stderr.contains("gh"), "{stderr}");
     assert!(stderr.contains("docs/release-verification.md"), "{stderr}");
     assert_eq!(fs::read_dir(&work).unwrap().count(), 0);
+}
+
+#[test]
+fn unsigned_in_gh_exit_4_reports_clear_auth_guidance_without_option_debug_or_raw_banner() {
+    let run = RunDirectory::create("gh-auth-exit-4");
+    let work = run.path.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let scenario = MockScenario::create(&run.path, serde_json::json!([]), "ok");
+    fs::write(scenario.dir.join("api.mode"), "auth-exit-4").unwrap();
+
+    let human = run_sealr_with_mock_gh(
+        Path::new(env!("CARGO_BIN_EXE_sealr")),
+        &work,
+        &["update", "--check"],
+        &scenario,
+    );
+    assert_eq!(human.status.code(), Some(1));
+    assert!(human.stdout.is_empty());
+    let stderr = String::from_utf8(human.stderr).unwrap();
+    assert!(stderr.contains("needs a signed-in GitHub CLI"), "{stderr}");
+    assert!(stderr.contains("gh auth login"), "{stderr}");
+    assert!(stderr.contains("GH_TOKEN"), "{stderr}");
+    assert!(stderr.contains("docs/release-verification.md"), "{stderr}");
+    assert!(!stderr.contains("Some("), "{stderr}");
+    assert!(
+        !stderr.contains("To get started with GitHub CLI"),
+        "{stderr}"
+    );
+
+    let json_out = run_sealr_with_mock_gh(
+        Path::new(env!("CARGO_BIN_EXE_sealr")),
+        &work,
+        &["update", "--check", "--json"],
+        &scenario,
+    );
+    assert_eq!(json_out.status.code(), Some(1));
+    let doc = parse_json(&json_out.stdout);
+    assert_eq!(doc["status"], "failed");
+    let detail = doc["detail"].as_str().unwrap();
+    assert!(detail.contains("needs a signed-in GitHub CLI"), "{detail}");
+    assert!(!detail.contains("Some("), "{detail}");
+
+    fs::write(scenario.dir.join("api.mode"), "http-502").unwrap();
+    let http_err = run_sealr_with_mock_gh(
+        Path::new(env!("CARGO_BIN_EXE_sealr")),
+        &work,
+        &["update", "--check"],
+        &scenario,
+    );
+    assert_eq!(http_err.status.code(), Some(1));
+    let http_stderr = String::from_utf8(http_err.stderr).unwrap();
+    assert!(
+        http_stderr.contains("(exit 1): HTTP 502: Bad Gateway"),
+        "{http_stderr}"
+    );
+    assert!(!http_stderr.contains("Some("), "{http_stderr}");
+}
+
+#[test]
+fn update_help_documents_signed_in_gh_prerequisite() {
+    let run = RunDirectory::create("update-help-auth");
+    let work = run.path.join("work");
+    fs::create_dir_all(&work).unwrap();
+    let scenario = MockScenario::create(&run.path, serde_json::json!([]), "ok");
+    let out = run_sealr_with_mock_gh(
+        Path::new(env!("CARGO_BIN_EXE_sealr")),
+        &work,
+        &["update", "--help"],
+        &scenario,
+    );
+    assert_eq!(out.status.code(), Some(0));
+    let stdout = String::from_utf8(out.stdout).unwrap();
+    assert!(stdout.contains("gh auth login"), "{stdout}");
+    assert!(stdout.contains("GH_TOKEN"), "{stdout}");
 }
 
 #[cfg(unix)]

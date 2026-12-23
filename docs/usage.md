@@ -192,6 +192,8 @@ The authenticated worker currently carries semantic-record v2 ZIP32 plans only. 
 
 `sealr update` checks GitHub Releases for `blisspixel/sealr` only when you run it. Sealr never checks for updates automatically, emits no telemetry, and writes no log or state files.
 
+Both `sealr update --check` and `sealr update` require the GitHub CLI (`gh`) to be installed and signed in (`gh auth login` or `GH_TOKEN`). If `gh` is missing or not signed in, follow the [release verification guide](release-verification.md).
+
 ```text
 # Check for a newer published immutable release without modifying any files:
 sealr update --check

@@ -20,11 +20,11 @@
   },
   "image_transcript_variant": "unix",
   "images": {
-    "sealr-inspect-allowed-terminal-dark.png": "b550512877c628d8232af41bd44f58e2974bc945f8462cff6c368db3a41f4832",
-    "sealr-inspect-allowed-terminal-light.png": "caae676fd078878fd37db1b531208d5df90fac7c1aa1e6173bd4a49acc0ada93",
-    "sealr-materialize-allowed-terminal-dark.png": "bdcd72259d152b2c70079c3640774a3e2aa96c0b5f6f831c1745882f28eef451",
-    "sealr-materialize-allowed-terminal-light.png": "f2b97afeec89586637dc36e44412f4c09f20ded48daa72fc32cc1526a5667a60",
-    "sealr-reject-parent-path-terminal-dark.png": "2be1188179500dfd496e0eda4d8ae27a6da428fa72377c91438b8f919bf6a1a7",
-    "sealr-reject-parent-path-terminal-light.png": "cfdc146fe59c12dacc1512c5430959a91bb518261bf1056e8d0207a7793d6ecd"
+    "sealr-inspect-allowed-terminal-dark.png": "4c70a4877f9314678a391eb6839c88b228f1032eeb35260163b36fd76b38148f",
+    "sealr-inspect-allowed-terminal-light.png": "46381e44bf9138361b4b21b0c0a7a878e343e527eac6ef6d98c07fe4bd8f67c1",
+    "sealr-materialize-allowed-terminal-dark.png": "d12076f523a1114a9627edd1e0d26e1c07fde125a797eff42f99995c6bbb85bb",
+    "sealr-materialize-allowed-terminal-light.png": "cbd94d40d00f831188a4cc85dc37c62969f9ff8dd3699a90f4d522287630404d",
+    "sealr-reject-parent-path-terminal-dark.png": "65a8fdce3f17ca93fc86f07af8e3aed1d7d636b3f43d799282b1e751468e66bd",
+    "sealr-reject-parent-path-terminal-light.png": "5d8918c0d1ce4690573fb53276ba7df1179de60b119f27e29e8ffba01de82e1f"
   }
 }
