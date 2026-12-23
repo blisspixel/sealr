@@ -39,6 +39,7 @@ Start with the [getting started guide](getting-started.md) and [illustrated CLI 
 | [Wheel semantic inventory v2](wheel-compatibility-v2.md) | Predecessor-bound wheel-profile and consumer evaluation over the same pinned bytes |
 | [Wheel supported-preview inventory v3](wheel-compatibility-v3.md) | Public portable-profile evaluator replay over the same pinned bytes |
 | [Wheel compatibility notes (2026-12)](wheel-compatibility-notes-2026-12.md) | Reproduced `pillow 13.0.0` `quota.ratio` refusal evidence and bundled `libXau` ELF alignment analysis |
+| [TAR compatibility pilot v1](tar-compatibility-pilot.md) | Seeded 1,500-artifact PyPI sdist and crates.io admission matrix across v1 and v2 gzip-TAR profiles |
 | [Strict ASCII ZIP32 profile v2](profiles/zip-strict-ascii-v2.md) | Executable exhaustive flag and extra-field interpretation contract |
 | [Portable UTF-8 ZIP32 profile v1](profiles/zip-portable-utf8-v1.md) | Supported Unicode flag, extra-field, NFC, component, and collision contract |
 | [Portable POSIX ustar profile v1](profiles/tar-ustar-portable-v1.md) | Explicit zero-dependency TAR language, evidence, identity, producer, and fuzz contract |

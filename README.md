@@ -133,7 +133,7 @@ automated conformance does not establish adoption or an independent audit.
 - [CLI usage and formats](docs/usage.md)
 - [Rust API and evidence](docs/api.md)
 - [Complete Python wheel installation handoff](crates/sealr/examples/pypa_installer_handoff/README.md)
-- [Compatibility evidence](docs/wheel-producer-compatibility.md)
+- [Compatibility evidence](docs/wheel-producer-compatibility.md) and [TAR compatibility pilot](docs/tar-compatibility-pilot.md)
 - [Security policy](SECURITY.md) and [threat model](docs/threat-model.md)
 - [Contributing](CONTRIBUTING.md) and [documentation index](docs/index.md)
 

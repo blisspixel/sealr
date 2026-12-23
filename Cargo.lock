@@ -634,6 +634,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "sealr-tar-inventory-v1"
+version = "0.1.0-alpha.20"
+dependencies = [
+ "flate2",
+ "sealr",
+ "serde",
+ "serde_json",
+ "sha2",
+]
+
+[[package]]
 name = "sealr-wheel-inventory-v4"
 version = "0.1.0-alpha.20"
 dependencies = [
