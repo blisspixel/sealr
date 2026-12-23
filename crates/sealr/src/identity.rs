@@ -33,13 +33,17 @@ pub const TREE_ENCODING_V9_ID: &str = "sealrTreeV9";
 pub const TREE_ENCODING_V10_ID: &str = "sealrTreeV10";
 pub const TREE_ENCODING_V11_ID: &str = "sealrTreeV11";
 pub const TREE_ENCODING_V12_ID: &str = "sealrTreeV12";
+pub const TREE_ENCODING_V13_ID: &str = "sealrTreeV13";
+pub const TREE_ENCODING_V14_ID: &str = "sealrTreeV14";
 const LAYOUT_LABEL: &str = "sealr.tree.layout.v1";
 const TAR_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-ustar.v1";
 const ZIP64_LAYOUT_LABEL: &str = "sealr.tree.layout.zip64.v1";
 const TAR_GZIP_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-gzip-ustar.v1";
 const TAR_PAX_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-pax.v1";
+const TAR_PAX_V2_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-pax.v2";
 const TAR_GNU_LONGNAME_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-gnu-longname.v1";
 const TAR_GZIP_PAX_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-gzip-pax.v1";
+const TAR_GZIP_PAX_V2_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-gzip-pax.v2";
 const TAR_GZIP_GNU_LONGNAME_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-gzip-gnu-longname.v1";
 const TAR_ZSTD_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-zstd-ustar.v1";
 const TAR_XZ_LAYOUT_LABEL: &str = "sealr.tree.layout.tar-xz-ustar.v1";
@@ -59,6 +63,7 @@ const PAX_EXTENSION_GLOBAL: u8 = 1;
 const PAX_EXTENSION_LOCAL: u8 = 2;
 const PAX_KEYWORD_PATH: u8 = 1;
 const PAX_KEYWORD_SIZE: u8 = 2;
+const PAX_KEYWORD_MTIME: u8 = 3;
 const PAX_SOURCE_USTAR: u8 = 0;
 const PAX_SOURCE_GLOBAL: u8 = 1;
 const PAX_SOURCE_LOCAL: u8 = 2;
@@ -81,6 +86,8 @@ pub enum TreeRoot {
     SealrTreeV10 { hex: String },
     SealrTreeV11 { hex: String },
     SealrTreeV12 { hex: String },
+    SealrTreeV13 { hex: String },
+    SealrTreeV14 { hex: String },
 }
 
 impl TreeRoot {
@@ -160,6 +167,18 @@ impl TreeRoot {
         }
     }
 
+    pub fn from_v13_bytes(bytes: &[u8]) -> Self {
+        Self::SealrTreeV13 {
+            hex: hex_sha256(bytes),
+        }
+    }
+
+    pub fn from_v14_bytes(bytes: &[u8]) -> Self {
+        Self::SealrTreeV14 {
+            hex: hex_sha256(bytes),
+        }
+    }
+
     pub fn hex(&self) -> Option<&str> {
         match self {
             Self::SealrTreeV1 { hex } => Some(hex),
@@ -174,6 +193,8 @@ impl TreeRoot {
             Self::SealrTreeV10 { hex } => Some(hex),
             Self::SealrTreeV11 { hex } => Some(hex),
             Self::SealrTreeV12 { hex } => Some(hex),
+            Self::SealrTreeV13 { hex } => Some(hex),
+            Self::SealrTreeV14 { hex } => Some(hex),
             Self::Unavailable => None,
         }
     }
@@ -240,6 +261,16 @@ impl Serialize for TreeRoot {
             Self::SealrTreeV12 { hex } => {
                 let mut map = serializer.serialize_map(Some(1))?;
                 map.serialize_entry(TREE_ENCODING_V12_ID, hex)?;
+                map.end()
+            }
+            Self::SealrTreeV13 { hex } => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry(TREE_ENCODING_V13_ID, hex)?;
+                map.end()
+            }
+            Self::SealrTreeV14 { hex } => {
+                let mut map = serializer.serialize_map(Some(1))?;
+                map.serialize_entry(TREE_ENCODING_V14_ID, hex)?;
                 map.end()
             }
             Self::Unavailable => {
@@ -438,15 +469,29 @@ pub fn encode_tar_layout(ir: &ArchiveIR) -> Option<Vec<u8>> {
     tar_layout_body(ir, ArchiveFormat::TarUstar).map(|body| preimage(TAR_LAYOUT_LABEL, &body))
 }
 
-/// Canonical physical-layout encoding for the restricted POSIX PAX profile.
+/// Canonical physical-layout encoding for the restricted POSIX PAX v1 profile.
 pub fn encode_tar_pax_layout(ir: &ArchiveIR) -> Option<Vec<u8>> {
-    if ir.format() != ArchiveFormat::TarPax {
+    if ir.format() != ArchiveFormat::TarPax || ir.profile() == crate::ir::TAR_PAX_PORTABLE_V2 {
         return None;
     }
-    tar_pax_layout_body(ir, ArchiveFormat::TarPax).map(|body| preimage(TAR_PAX_LAYOUT_LABEL, &body))
+    tar_pax_layout_body(ir, ArchiveFormat::TarPax, false)
+        .map(|body| preimage(TAR_PAX_LAYOUT_LABEL, &body))
 }
 
-fn tar_pax_layout_body(ir: &ArchiveIR, expected_format: ArchiveFormat) -> Option<Vec<u8>> {
+/// Canonical physical-layout encoding for the portable POSIX PAX v2 profile.
+pub fn encode_tar_pax_v2_layout(ir: &ArchiveIR) -> Option<Vec<u8>> {
+    if ir.format() != ArchiveFormat::TarPax || ir.profile() != crate::ir::TAR_PAX_PORTABLE_V2 {
+        return None;
+    }
+    tar_pax_layout_body(ir, ArchiveFormat::TarPax, true)
+        .map(|body| preimage(TAR_PAX_V2_LAYOUT_LABEL, &body))
+}
+
+fn tar_pax_layout_body(
+    ir: &ArchiveIR,
+    expected_format: ArchiveFormat,
+    allow_mtime: bool,
+) -> Option<Vec<u8>> {
     let covering = ir.tar_covering()?;
     let extensions = ir.pax_extensions()?;
     let members = sorted_members(ir);
@@ -474,6 +519,8 @@ fn tar_pax_layout_body(ir: &ArchiveIR, expected_format: ArchiveFormat) -> Option
             body.push(match record.keyword {
                 PaxKeyword::Path => PAX_KEYWORD_PATH,
                 PaxKeyword::Size => PAX_KEYWORD_SIZE,
+                PaxKeyword::Mtime if allow_mtime => PAX_KEYWORD_MTIME,
+                PaxKeyword::Mtime => return None,
             });
             encode_range(&mut body, record.record);
             encode_range(&mut body, record.value);
@@ -705,17 +752,34 @@ pub fn encode_tar_gzip_layout(ir: &ArchiveIR) -> Option<Vec<u8>> {
     Some(preimage(TAR_GZIP_LAYOUT_LABEL, &body))
 }
 
-/// Canonical wrapper-plus-inner-layout encoding for strict gzip-wrapped restricted PAX.
+/// Canonical wrapper-plus-inner-layout encoding for strict gzip-wrapped restricted PAX v1.
 pub fn encode_tar_gzip_pax_layout(ir: &ArchiveIR) -> Option<Vec<u8>> {
-    if ir.format() != ArchiveFormat::TarGzipPax {
+    if ir.format() != ArchiveFormat::TarGzipPax
+        || ir.profile() == crate::ir::TAR_GZIP_PAX_PORTABLE_V2
+    {
         return None;
     }
     let mut body = encode_gzip_wrapper_header(ir)?;
     push_bytes(
         &mut body,
-        &tar_pax_layout_body(ir, ArchiveFormat::TarGzipPax)?,
+        &tar_pax_layout_body(ir, ArchiveFormat::TarGzipPax, false)?,
     );
     Some(preimage(TAR_GZIP_PAX_LAYOUT_LABEL, &body))
+}
+
+/// Canonical wrapper-plus-inner-layout encoding for strict gzip-wrapped portable PAX v2.
+pub fn encode_tar_gzip_pax_v2_layout(ir: &ArchiveIR) -> Option<Vec<u8>> {
+    if ir.format() != ArchiveFormat::TarGzipPax
+        || ir.profile() != crate::ir::TAR_GZIP_PAX_PORTABLE_V2
+    {
+        return None;
+    }
+    let mut body = encode_gzip_wrapper_header(ir)?;
+    push_bytes(
+        &mut body,
+        &tar_pax_layout_body(ir, ArchiveFormat::TarGzipPax, true)?,
+    );
+    Some(preimage(TAR_GZIP_PAX_V2_LAYOUT_LABEL, &body))
 }
 
 /// Canonical wrapper-plus-inner-layout encoding for strict gzip-wrapped old-GNU long-name TAR.
@@ -1179,12 +1243,22 @@ pub fn layout_root(ir: &ArchiveIR) -> TreeRoot {
         ArchiveFormat::TarGzipUstar => encode_tar_gzip_layout(ir)
             .map(|bytes| TreeRoot::from_v4_bytes(&bytes))
             .unwrap_or_else(TreeRoot::unavailable),
+        ArchiveFormat::TarPax if ir.profile() == crate::ir::TAR_PAX_PORTABLE_V2 => {
+            encode_tar_pax_v2_layout(ir)
+                .map(|bytes| TreeRoot::from_v13_bytes(&bytes))
+                .unwrap_or_else(TreeRoot::unavailable)
+        }
         ArchiveFormat::TarPax => encode_tar_pax_layout(ir)
             .map(|bytes| TreeRoot::from_v5_bytes(&bytes))
             .unwrap_or_else(TreeRoot::unavailable),
         ArchiveFormat::TarGnuLongName => encode_tar_gnu_longname_layout(ir)
             .map(|bytes| TreeRoot::from_v6_bytes(&bytes))
             .unwrap_or_else(TreeRoot::unavailable),
+        ArchiveFormat::TarGzipPax if ir.profile() == crate::ir::TAR_GZIP_PAX_PORTABLE_V2 => {
+            encode_tar_gzip_pax_v2_layout(ir)
+                .map(|bytes| TreeRoot::from_v14_bytes(&bytes))
+                .unwrap_or_else(TreeRoot::unavailable)
+        }
         ArchiveFormat::TarGzipPax => encode_tar_gzip_pax_layout(ir)
             .map(|bytes| TreeRoot::from_v7_bytes(&bytes))
             .unwrap_or_else(TreeRoot::unavailable),

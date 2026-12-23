@@ -31,7 +31,15 @@
       "class": "preview"
     },
     {
+      "id": "sealr.profile.tar.ustar-portable.v2",
+      "class": "preview"
+    },
+    {
       "id": "sealr.profile.tar-gzip.ustar-portable.v1",
+      "class": "preview"
+    },
+    {
+      "id": "sealr.profile.tar-gzip.ustar-portable.v2",
       "class": "preview"
     },
     {
@@ -39,7 +47,15 @@
       "class": "preview"
     },
     {
+      "id": "sealr.profile.tar.pax-portable.v2",
+      "class": "preview"
+    },
+    {
       "id": "sealr.profile.tar.gnu-longname-portable.v1",
+      "class": "preview"
+    },
+    {
+      "id": "sealr.profile.tar.gnu-longname-portable.v2",
       "class": "preview"
     },
     {
@@ -47,7 +63,15 @@
       "class": "preview"
     },
     {
+      "id": "sealr.profile.tar-gzip.pax-portable.v2",
+      "class": "preview"
+    },
+    {
       "id": "sealr.profile.tar-gzip.gnu-longname-portable.v1",
+      "class": "preview"
+    },
+    {
+      "id": "sealr.profile.tar-gzip.gnu-longname-portable.v2",
       "class": "preview"
     },
     {
@@ -196,6 +220,14 @@
     },
     {
       "id": "sealrTreeV12",
+      "class": "preview"
+    },
+    {
+      "id": "sealrTreeV13",
+      "class": "preview"
+    },
+    {
+      "id": "sealrTreeV14",
       "class": "preview"
     }
   ],

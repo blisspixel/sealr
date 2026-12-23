@@ -118,6 +118,7 @@
     "tests/tar_pax_public_api.rs",
     "tests/tar_public_api.rs",
     "tests/tar_record_ratio.rs",
+    "tests/tar_v2_profiles.rs",
     "tests/tar_xz_public_api.rs",
     "tests/tar_zstd_public_api.rs",
     "tests/wheel_consumer_api.rs",

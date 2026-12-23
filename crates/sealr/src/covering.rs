@@ -30,11 +30,44 @@ const GZIP_FLAG_RESERVED: u8 = 0b1110_0000;
 const TAR_BLOCK_LEN: u64 = 512;
 const PAX_MAX_EXTENSION_BYTES: u64 = 64 * 1024;
 const PAX_MAX_EXTENSIONS: usize = 1024;
+const PAX_MAX_EXTENSIONS_V2: usize = 16_384;
 const PAX_MAX_RECORD_LENGTH_DIGITS: usize = 20;
 const PAX_MAX_KEYWORD_BYTES: usize = 16;
 const PAX_MAX_EFFECTIVE_PATH_BYTES: usize = 8191;
+const PAX_MAX_MTIME_BYTES: usize = 32;
 const GNU_MAX_CARRIERS: usize = 1024;
 const GNU_MAX_PATH_BYTES: usize = 8191;
+
+#[derive(Clone, Copy, Debug)]
+struct PaxAuditConfig {
+    allow_seven_digit_checksum: bool,
+    allow_mtime: bool,
+    max_extensions: usize,
+    max_records_per_extension: usize,
+}
+
+impl PaxAuditConfig {
+    fn from_profile(profile: &str) -> Self {
+        if matches!(
+            profile,
+            crate::ir::TAR_PAX_PORTABLE_V2 | crate::ir::TAR_GZIP_PAX_PORTABLE_V2
+        ) {
+            Self {
+                allow_seven_digit_checksum: true,
+                allow_mtime: true,
+                max_extensions: PAX_MAX_EXTENSIONS_V2,
+                max_records_per_extension: 3,
+            }
+        } else {
+            Self {
+                allow_seven_digit_checksum: false,
+                allow_mtime: false,
+                max_extensions: PAX_MAX_EXTENSIONS,
+                max_records_per_extension: 2,
+            }
+        }
+    }
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum CoveringAuditError<'member> {
@@ -1552,10 +1585,11 @@ pub(crate) fn audit_tar_pax_covering(
         }
         _ => {}
     }
+    let audit_config = PaxAuditConfig::from_profile(ir.profile());
     let archive = ir
         .tar_pax_evidence()
         .ok_or_else(|| fail("PAX IR has no PAX archive evidence"))?;
-    if archive.extensions.len() > PAX_MAX_EXTENSIONS
+    if archive.extensions.len() > audit_config.max_extensions
         || u32::try_from(archive.extensions.len()).is_err()
     {
         return Err(fail(
@@ -1606,7 +1640,8 @@ pub(crate) fn audit_tar_pax_covering(
                     ));
                 }
                 let extension = next_extension.expect("extension presence was checked");
-                cursor = audit_one_pax_extension(snapshot, extension, cursor, member_end)?;
+                cursor =
+                    audit_one_pax_extension(snapshot, extension, cursor, member_end, audit_config)?;
                 let update = PaxAuditOverrides::from_extension(extension, extension_index)?;
                 match extension.kind {
                     PaxExtensionKind::Global => globals.update_from(update),
@@ -1626,6 +1661,7 @@ pub(crate) fn audit_tar_pax_covering(
                     pending_local.as_ref(),
                     cursor,
                     member_end,
+                    audit_config,
                 )?;
                 pending_local = None;
                 member_index = member_index
@@ -1700,6 +1736,7 @@ impl PaxAuditOverrides {
             match record.keyword {
                 PaxKeyword::Path => state.path = Some(source),
                 PaxKeyword::Size => state.size = Some(source),
+                PaxKeyword::Mtime => {}
             }
         }
         Ok(state)
@@ -1720,6 +1757,7 @@ fn audit_one_pax_extension(
     extension: &PaxExtensionEvidence,
     expected_header: u64,
     covering_end: u64,
+    config: PaxAuditConfig,
 ) -> Result<u64, Finding> {
     let fail = |detail: &'static str| Finding::error(FindingCode::CoveringInconsistent, detail);
     let header_end = checked_range_end(extension.header, "PAX extension header overflow")?;
@@ -1743,7 +1781,7 @@ fn audit_one_pax_extension(
     snapshot
         .read_exact_at(extension.header.offset, &mut header)
         .map_err(|_| fail("claimed PAX extension header is outside the snapshot"))?;
-    let facts = audit_pax_header(&header)?;
+    let facts = audit_pax_header(&header, config.allow_seven_digit_checksum)?;
     let expected_typeflag = match extension.kind {
         PaxExtensionKind::Global => b'g',
         PaxExtensionKind::Local => b'x',
@@ -1769,7 +1807,12 @@ fn audit_one_pax_extension(
             "PAX extension payload digest disagrees with the snapshot",
         ));
     }
-    audit_pax_records(&payload, extension.payload.offset, &extension.records)?;
+    audit_pax_records(
+        &payload,
+        extension.payload.offset,
+        &extension.records,
+        config,
+    )?;
     audit_zero_range(
         snapshot,
         extension.padding,
@@ -1778,6 +1821,7 @@ fn audit_one_pax_extension(
     Ok(padding_end)
 }
 
+#[allow(clippy::too_many_arguments)]
 fn audit_one_pax_member(
     snapshot: &SourceSnapshot<'_>,
     member: &crate::ir::IrMember,
@@ -1786,6 +1830,7 @@ fn audit_one_pax_member(
     local: Option<&PaxAuditOverrides>,
     expected_header: u64,
     covering_end: u64,
+    config: PaxAuditConfig,
 ) -> Result<u64, Finding> {
     let fail = |detail: &'static str| {
         Finding::error(FindingCode::CoveringInconsistent, detail).on(&member.decoded_name)
@@ -1822,7 +1867,8 @@ fn audit_one_pax_member(
     snapshot
         .read_exact_at(tar.header.offset, &mut header)
         .map_err(|_| fail("claimed PAX member header is outside the snapshot"))?;
-    let facts = audit_pax_header(&header).map_err(|finding| finding.on(&member.decoded_name))?;
+    let facts = audit_pax_header(&header, config.allow_seven_digit_checksum)
+        .map_err(|finding| finding.on(&member.decoded_name))?;
     let source_is_directory = facts.typeflag == b'5';
     if !matches!(facts.typeflag, 0 | b'0' | b'5')
         || source_is_directory != matches!(member.kind, MemberKind::Directory)
@@ -1917,17 +1963,19 @@ fn audit_pax_records(
     payload: &[u8],
     payload_offset: u64,
     records: &[crate::ir::PaxRecordEvidence],
+    config: PaxAuditConfig,
 ) -> Result<(), Finding> {
     let fail = |detail: &'static str| Finding::error(FindingCode::CoveringInconsistent, detail);
-    if records.is_empty() || records.len() > 2 {
+    if records.is_empty() || records.len() > config.max_records_per_extension {
         return Err(fail(
-            "PAX extension does not contain exactly one or two records",
+            "PAX extension record count is outside the closed profile",
         ));
     }
     let mut cursor = 0_usize;
     let mut record_index = 0_usize;
     let mut saw_path = false;
     let mut saw_size = false;
+    let mut saw_mtime = false;
     while cursor < payload.len() {
         let evidence = records
             .get(record_index)
@@ -2011,7 +2059,20 @@ fn audit_pax_records(
                 }
                 PaxKeyword::Size
             }
+            b"mtime" if config.allow_mtime && !saw_mtime => {
+                saw_mtime = true;
+                if !pax_mtime_value_is_canonical(value) {
+                    return Err(fail("PAX mtime value is outside the closed profile"));
+                }
+                if evidence.parsed_size.is_some() {
+                    return Err(fail("PAX mtime record carries parsed size evidence"));
+                }
+                PaxKeyword::Mtime
+            }
             b"path" | b"size" => return Err(fail("PAX extension repeats a keyword")),
+            b"mtime" if config.allow_mtime => {
+                return Err(fail("PAX extension repeats a keyword"));
+            }
             _ => return Err(fail("PAX record keyword is outside the closed profile")),
         };
 
@@ -2111,6 +2172,10 @@ pub(crate) fn audit_tar_gnu_longname_covering(
         ));
     }
 
+    let allow_seven_digit_checksum = matches!(
+        ir.profile(),
+        crate::ir::TAR_GNU_LONGNAME_PORTABLE_V2 | crate::ir::TAR_GZIP_GNU_LONGNAME_PORTABLE_V2
+    );
     let mut cursor = 0_u64;
     let mut carrier_index = 0_usize;
     let mut member_index = 0_usize;
@@ -2126,7 +2191,7 @@ pub(crate) fn audit_tar_gnu_longname_covering(
         snapshot
             .read_exact_at(cursor, &mut header)
             .map_err(|_| fail("GNU header is outside the snapshot"))?;
-        let facts = audit_gnu_header(&header)?;
+        let facts = audit_gnu_header(&header, allow_seven_digit_checksum)?;
         let padded_size = facts
             .size
             .checked_add((TAR_BLOCK_LEN - facts.size % TAR_BLOCK_LEN) % TAR_BLOCK_LEN)
@@ -2360,7 +2425,58 @@ struct GnuHeaderFacts {
     checksum: u32,
 }
 
-fn audit_gnu_header(header: &[u8; TAR_BLOCK_LEN as usize]) -> Result<GnuHeaderFacts, Finding> {
+fn audit_tar_checksum_field(
+    checksum_field: &[u8],
+    allow_seven_digit_checksum: bool,
+    label: &'static str,
+) -> Result<u32, Finding> {
+    let fail = || Finding::error(FindingCode::CoveringInconsistent, label);
+    let digits = if checksum_field.len() != 8 {
+        return Err(fail());
+    } else if checksum_field[..6]
+        .iter()
+        .all(|byte| matches!(byte, b'0'..=b'7'))
+        && checksum_field[6] == 0
+        && checksum_field[7] == b' '
+    {
+        &checksum_field[..6]
+    } else if allow_seven_digit_checksum
+        && checksum_field[0] == b'0'
+        && checksum_field[1..7]
+            .iter()
+            .all(|byte| matches!(byte, b'0'..=b'7'))
+        && matches!(checksum_field[7], 0 | b' ')
+    {
+        &checksum_field[1..7]
+    } else {
+        return Err(fail());
+    };
+    parse_pax_octal_digits(digits)
+        .and_then(|value| u32::try_from(value).ok())
+        .ok_or_else(fail)
+}
+
+fn pax_mtime_value_is_canonical(value: &[u8]) -> bool {
+    if value.is_empty() || value.len() > PAX_MAX_MTIME_BYTES {
+        return false;
+    }
+    match value.iter().position(|byte| *byte == b'.') {
+        Some(dot) => {
+            let whole = &value[..dot];
+            let frac = &value[dot + 1..];
+            !whole.is_empty()
+                && !frac.is_empty()
+                && whole.iter().all(u8::is_ascii_digit)
+                && frac.iter().all(u8::is_ascii_digit)
+        }
+        None => value.iter().all(u8::is_ascii_digit),
+    }
+}
+
+fn audit_gnu_header(
+    header: &[u8; TAR_BLOCK_LEN as usize],
+    allow_seven_digit_checksum: bool,
+) -> Result<GnuHeaderFacts, Finding> {
     let fail = |detail: &'static str| Finding::error(FindingCode::CoveringInconsistent, detail);
     if &header[257..265] != b"ustar  \0"
         || header[157..257].iter().any(|byte| *byte != 0)
@@ -2370,18 +2486,11 @@ fn audit_gnu_header(header: &[u8; TAR_BLOCK_LEN as usize]) -> Result<GnuHeaderFa
     {
         return Err(fail("GNU header is outside exact old-GNU framing"));
     }
-    let checksum_field = &header[148..156];
-    if !checksum_field[..6]
-        .iter()
-        .all(|byte| matches!(byte, b'0'..=b'7'))
-        || checksum_field[6] != 0
-        || checksum_field[7] != b' '
-    {
-        return Err(fail("GNU header checksum field is not canonical"));
-    }
-    let checksum = parse_pax_octal_digits(&checksum_field[..6])
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or_else(|| fail("GNU header checksum overflows u32"))?;
+    let checksum = audit_tar_checksum_field(
+        &header[148..156],
+        allow_seven_digit_checksum,
+        "GNU header checksum field is not canonical",
+    )?;
     let actual_checksum = header
         .iter()
         .enumerate()
@@ -2441,7 +2550,10 @@ struct PaxHeaderFacts {
     checksum: u32,
 }
 
-fn audit_pax_header(header: &[u8; TAR_BLOCK_LEN as usize]) -> Result<PaxHeaderFacts, Finding> {
+fn audit_pax_header(
+    header: &[u8; TAR_BLOCK_LEN as usize],
+    allow_seven_digit_checksum: bool,
+) -> Result<PaxHeaderFacts, Finding> {
     let fail = |detail: &'static str| Finding::error(FindingCode::CoveringInconsistent, detail);
     if &header[257..263] != b"ustar\0"
         || &header[263..265] != b"00"
@@ -2452,18 +2564,11 @@ fn audit_pax_header(header: &[u8; TAR_BLOCK_LEN as usize]) -> Result<PaxHeaderFa
     {
         return Err(fail("PAX header is outside exact POSIX ustar framing"));
     }
-    let checksum_field = &header[148..156];
-    if !checksum_field[..6]
-        .iter()
-        .all(|byte| matches!(byte, b'0'..=b'7'))
-        || checksum_field[6] != 0
-        || checksum_field[7] != b' '
-    {
-        return Err(fail("PAX header checksum field is not canonical"));
-    }
-    let checksum = parse_pax_octal_digits(&checksum_field[..6])
-        .and_then(|value| u32::try_from(value).ok())
-        .ok_or_else(|| fail("PAX header checksum overflows u32"))?;
+    let checksum = audit_tar_checksum_field(
+        &header[148..156],
+        allow_seven_digit_checksum,
+        "PAX header checksum field is not canonical",
+    )?;
     let actual_checksum = header
         .iter()
         .enumerate()
@@ -4030,15 +4135,15 @@ mod tests {
             header
         }
 
-        let error = audit_pax_header(&header(1, b'5')).unwrap_err();
+        let error = audit_pax_header(&header(1, b'5'), false).unwrap_err();
         assert_eq!(error.code, FindingCode::CoveringInconsistent);
         assert!(
             error
                 .detail
                 .contains("PAX directory has a nonzero underlying size")
         );
-        audit_pax_header(&header(0, b'5')).expect("zero-size directory remains canonical");
-        audit_pax_header(&header(1, b'0')).expect("nonzero regular file remains canonical");
+        audit_pax_header(&header(0, b'5'), false).expect("zero-size directory remains canonical");
+        audit_pax_header(&header(1, b'0'), false).expect("nonzero regular file remains canonical");
     }
 
     #[test]

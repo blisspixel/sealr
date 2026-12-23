@@ -434,11 +434,17 @@ fn help_and_version_use_stdout_and_exit_zero() {
     assert!(help_text.contains("--format <FORMAT>"));
     assert!(help_text.contains("zip64"));
     assert!(help_text.contains("tar-ustar"));
+    assert!(help_text.contains("tar-ustar-v2"));
     assert!(help_text.contains("tar-gzip-ustar"));
+    assert!(help_text.contains("tar-gzip-ustar-v2"));
     assert!(help_text.contains("tar-pax"));
+    assert!(help_text.contains("tar-pax-v2"));
     assert!(help_text.contains("tar-gnu-longname"));
+    assert!(help_text.contains("tar-gnu-longname-v2"));
     assert!(help_text.contains("tar-gzip-pax"));
+    assert!(help_text.contains("tar-gzip-pax-v2"));
     assert!(help_text.contains("tar-gzip-gnu-longname"));
+    assert!(help_text.contains("tar-gzip-gnu-longname-v2"));
     assert!(help_text.contains("tar-zstd-ustar"));
     assert!(help_text.contains("tar-xz-ustar"));
     assert!(help_text.contains("tar-bzip2-ustar"));
@@ -2790,6 +2796,247 @@ fn v13_policy_file_enables_archive_ratio_budget_and_admits_high_ratio_member() {
     assert_eq!(view["policy"]["id"], "sealr:policy/default/v13");
     assert_eq!(fs::read(dest.join("pkg/padded.so")).unwrap(), zero_payload);
     assert_eq!(fs::read(dest.join("pkg/dense.bin")).unwrap(), dense);
+}
+
+#[test]
+fn tar_v2_formats_admit_seven_digit_checksums_and_pax_mtime_while_v1_rejects() {
+    fn crc32(bytes: &[u8]) -> u32 {
+        let mut crc = u32::MAX;
+        for byte in bytes {
+            crc ^= u32::from(*byte);
+            for _ in 0..8 {
+                crc = (crc >> 1) ^ (0xedb8_8320 & (0_u32.wrapping_sub(crc & 1)));
+            }
+        }
+        !crc
+    }
+
+    fn write_octal(field: &mut [u8], value: u64) {
+        field.fill(b'0');
+        let octal = format!("{value:o}");
+        let digits = field.len() - 1;
+        field[digits - octal.len()..digits].copy_from_slice(octal.as_bytes());
+        field[digits] = 0;
+    }
+
+    fn tar_header(
+        name: &[u8],
+        size: u64,
+        typeflag: u8,
+        magic_version: &[u8; 8],
+        trailing_checksum_byte: u8,
+    ) -> [u8; 512] {
+        let mut h = [0_u8; 512];
+        h[..name.len()].copy_from_slice(name);
+        write_octal(&mut h[100..108], 0o644);
+        write_octal(&mut h[108..116], 0);
+        write_octal(&mut h[116..124], 0);
+        write_octal(&mut h[124..136], size);
+        write_octal(&mut h[136..148], 0);
+        h[148..156].fill(b' ');
+        h[156] = typeflag;
+        h[257..265].copy_from_slice(magic_version);
+        if magic_version == b"ustar\x0000" {
+            write_octal(&mut h[329..337], 0);
+            write_octal(&mut h[337..345], 0);
+        }
+        let sum: u32 = h.iter().map(|b| u32::from(*b)).sum();
+        h[148..155].copy_from_slice(format!("0{sum:06o}").as_bytes());
+        h[155] = trailing_checksum_byte;
+        h
+    }
+
+    fn append_tar_record(out: &mut Vec<u8>, header: [u8; 512], payload: &[u8]) {
+        out.extend_from_slice(&header);
+        out.extend_from_slice(payload);
+        out.resize(out.len().next_multiple_of(512), 0);
+    }
+
+    fn build_stored_gzip(data: &[u8]) -> Vec<u8> {
+        assert!(data.len() <= u16::MAX as usize);
+        let len = data.len() as u16;
+        let nlen = !len;
+        let mut gz = Vec::with_capacity(18 + data.len() + 8);
+        gz.extend_from_slice(&[0x1f, 0x8b, 8, 0, 0, 0, 0, 0, 0, 3]);
+        gz.push(0x01); // BFINAL=1, BTYPE=00 (stored)
+        gz.extend_from_slice(&len.to_le_bytes());
+        gz.extend_from_slice(&nlen.to_le_bytes());
+        gz.extend_from_slice(data);
+        gz.extend_from_slice(&crc32(data).to_le_bytes());
+        gz.extend_from_slice(&(data.len() as u32).to_le_bytes());
+        gz
+    }
+
+    let run = RunDirectory::create("tar-v2-cli");
+    let content = b"cli-v2-content\n";
+
+    // 1. ustar 7-digit leading-zero checksum
+    let mut ustar = Vec::new();
+    append_tar_record(
+        &mut ustar,
+        tar_header(b"pkg/lib.rs", content.len() as u64, b'0', b"ustar\x0000", 0),
+        content,
+    );
+    ustar.resize(ustar.len() + 1024, 0);
+    let ustar_path = run.path.join("seven-digit.tar");
+    fs::write(&ustar_path, &ustar).unwrap();
+
+    let v1_ustar = sealr(&[Path::new("--format"), Path::new("tar-ustar"), &ustar_path]);
+    assert_eq!(v1_ustar.status.code(), Some(2));
+    assert_eq!(
+        json(&v1_ustar.stdout, "ustar v1 deny")["findings"][0]["code"],
+        "tar.checksum"
+    );
+
+    let v2_ustar_dest = run.path.join("ustar-v2-out");
+    let v2_ustar = sealr(&[
+        Path::new("--format"),
+        Path::new("tar-ustar-v2"),
+        &ustar_path,
+        Path::new("--dest"),
+        &v2_ustar_dest,
+    ]);
+    assert_eq!(v2_ustar.status.code(), Some(0));
+    assert_eq!(
+        json(&v2_ustar.stderr, "ustar v2 receipt")["identities"]["interpretation"]["id"],
+        "sealr.profile.tar.ustar-portable.v2"
+    );
+    assert_eq!(fs::read(v2_ustar_dest.join("pkg/lib.rs")).unwrap(), content);
+
+    // 2. GNU longname 7-digit checksum
+    let mut gnu = Vec::new();
+    let gnu_name = b"pkg/gnu.txt\0";
+    append_tar_record(
+        &mut gnu,
+        tar_header(
+            b"././@LongLink",
+            gnu_name.len() as u64,
+            b'L',
+            b"ustar  \0",
+            b' ',
+        ),
+        gnu_name,
+    );
+    append_tar_record(
+        &mut gnu,
+        tar_header(b"placeholder", content.len() as u64, b'0', b"ustar  \0", 0),
+        content,
+    );
+    gnu.resize(gnu.len() + 1024, 0);
+    let gnu_path = run.path.join("gnu-seven.tar");
+    fs::write(&gnu_path, &gnu).unwrap();
+
+    assert_eq!(
+        sealr(&[
+            Path::new("--format"),
+            Path::new("tar-gnu-longname"),
+            &gnu_path
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+    let v2_gnu_dest = run.path.join("gnu-v2-out");
+    let v2_gnu = sealr(&[
+        Path::new("--format"),
+        Path::new("tar-gnu-longname-v2"),
+        &gnu_path,
+        Path::new("--dest"),
+        &v2_gnu_dest,
+    ]);
+    assert_eq!(v2_gnu.status.code(), Some(0));
+    assert_eq!(fs::read(v2_gnu_dest.join("pkg/gnu.txt")).unwrap(), content);
+
+    fn pax_rec(key: &str, value: &str) -> Vec<u8> {
+        let body = format!(" {key}={value}\n");
+        let mut digits = 1_usize;
+        loop {
+            let len = digits + body.len();
+            let next = len.to_string().len();
+            if digits == next {
+                return format!("{len}{body}").into_bytes();
+            }
+            digits = next;
+        }
+    }
+
+    // 3. PAX + gzip-PAX with mtime + 7-digit checksum -> sealrTreeV13 / sealrTreeV14
+    let mut pax_payload = Vec::new();
+    pax_payload.extend_from_slice(&pax_rec("mtime", "1796673320.51"));
+    pax_payload.extend_from_slice(&pax_rec("path", "sdist/a.py"));
+    pax_payload.extend_from_slice(&pax_rec("size", &content.len().to_string()));
+    let mut pax_tar = Vec::new();
+    append_tar_record(
+        &mut pax_tar,
+        tar_header(
+            b"PaxHeaders/a",
+            pax_payload.len() as u64,
+            b'x',
+            b"ustar\x0000",
+            0,
+        ),
+        &pax_payload,
+    );
+    append_tar_record(
+        &mut pax_tar,
+        tar_header(
+            b"placeholder",
+            content.len() as u64,
+            b'0',
+            b"ustar\x0000",
+            b' ',
+        ),
+        content,
+    );
+    pax_tar.resize(pax_tar.len() + 1024, 0);
+
+    let pax_path = run.path.join("sdist.tar");
+    fs::write(&pax_path, &pax_tar).unwrap();
+    let v2_pax = sealr(&[Path::new("--format"), Path::new("tar-pax-v2"), &pax_path]);
+    assert_eq!(v2_pax.status.code(), Some(0));
+    let pax_receipt = json(&v2_pax.stderr, "pax v2 receipt");
+    assert_eq!(
+        pax_receipt["identities"]["interpretation"]["id"],
+        "sealr.profile.tar.pax-portable.v2"
+    );
+    assert!(
+        pax_receipt["identities"]["layout"]
+            .get("sealrTreeV13")
+            .is_some()
+    );
+
+    let gz_pax_path = run.path.join("sdist.tar.gz");
+    fs::write(&gz_pax_path, build_stored_gzip(&pax_tar)).unwrap();
+    assert_eq!(
+        sealr(&[
+            Path::new("--format"),
+            Path::new("tar-gzip-pax"),
+            &gz_pax_path
+        ])
+        .status
+        .code(),
+        Some(2)
+    );
+    let gz_dest = run.path.join("gz-pax-v2-out");
+    let v2_gz_pax = sealr(&[
+        Path::new("--format"),
+        Path::new("tar-gzip-pax-v2"),
+        &gz_pax_path,
+        Path::new("--dest"),
+        &gz_dest,
+    ]);
+    assert_eq!(v2_gz_pax.status.code(), Some(0));
+    let gz_receipt = json(&v2_gz_pax.stderr, "gz pax v2 receipt");
+    assert_eq!(
+        gz_receipt["identities"]["interpretation"]["id"],
+        "sealr.profile.tar-gzip.pax-portable.v2"
+    );
+    assert!(
+        gz_receipt["identities"]["layout"]
+            .get("sealrTreeV14")
+            .is_some()
+    );
+    assert_eq!(fs::read(gz_dest.join("sdist/a.py")).unwrap(), content);
 }
 
 struct CustomZipEntry<'a> {

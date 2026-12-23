@@ -763,11 +763,20 @@ fn verify_interpretation(identity: &InterpretationIdentity) -> Result<(), Verify
         "sealr.profile.tar-gzip.gnu-longname-portable.v1" => {
             "622943e9629c4acc7cfeb446eb9f2d16bb245db589c1a200e885a9d69a02295a"
         }
+        "sealr.profile.tar-gzip.gnu-longname-portable.v2" => {
+            "50fb9abea9be132d351c922a6bb71e050f1d7dcadb381720ba217620958408f4"
+        }
         "sealr.profile.tar-gzip.pax-portable.v1" => {
             "6cc91b2b8563b5b070b44bf357a5c62e5d9dda0aedc374d7a08cd80da9c5434f"
         }
+        "sealr.profile.tar-gzip.pax-portable.v2" => {
+            "8bcba62667d99bb94df0eb8794cdd466414f217174acf8b300d8ae6d74a40fd7"
+        }
         "sealr.profile.tar-gzip.ustar-portable.v1" => {
             "914acdc0eab541483309a6838716fe837488ca80a1b7758383f28e47470925e1"
+        }
+        "sealr.profile.tar-gzip.ustar-portable.v2" => {
+            "8fc12fc57d5296d5241cde73275823a96f29fd9325ba5b42a86c696d673f0519"
         }
         "sealr.profile.tar-xz.ustar-portable.v1" => {
             "16ec815ab3b2c3c5f877ec04e592d1dd1a6ec41f2c7d843dd7aa2bc6b50cfd05"
@@ -778,11 +787,20 @@ fn verify_interpretation(identity: &InterpretationIdentity) -> Result<(), Verify
         "sealr.profile.tar.gnu-longname-portable.v1" => {
             "08fe2698806da997bc42e7e13a45cbf412a4a7056dec39c62456202680b91fa4"
         }
+        "sealr.profile.tar.gnu-longname-portable.v2" => {
+            "ae1c470ad216d19a5a9efaf28e94c032347f16e84b9df9f685b218c5f0a3f16c"
+        }
         "sealr.profile.tar.pax-portable.v1" => {
             "db951f620acf54e67845144e138f9f16994439847a97601e20a424dfea7f4445"
         }
+        "sealr.profile.tar.pax-portable.v2" => {
+            "c69c299195cbacdec5608fefcabca559a84bd1864b3267ae6af33c2ed1cbc49f"
+        }
         "sealr.profile.tar.ustar-portable.v1" => {
             "3c87c5ec4c1ad5377eb60ebb308e9e394aaf7a4133dddf5587829b4510af1700"
+        }
+        "sealr.profile.tar.ustar-portable.v2" => {
+            "6b6477df883c78e61da11b42995b4179f0fba98ac3f2526f07e69ab926ce5dc1"
         }
         "sealr.profile.zip.portable-utf8.v1" => {
             "acee86158d481adff96da0277a470ba753d6208ede74bc48586bb0134db5152e"
@@ -845,6 +863,8 @@ fn verify_root<'a>(
                 | "sealrTreeV10"
                 | "sealrTreeV11"
                 | "sealrTreeV12"
+                | "sealrTreeV13"
+                | "sealrTreeV14"
         )
     };
     if !allowed {
@@ -1419,5 +1439,53 @@ mod tests {
         assert!(
             verify_canonical_evidence(&changed_view, &canonical(&changed_receipt), None).is_err()
         );
+
+        let v2_cases = [
+            (
+                "sealr.profile.tar.ustar-portable.v2",
+                "6b6477df883c78e61da11b42995b4179f0fba98ac3f2526f07e69ab926ce5dc1",
+                "sealrTreeV2",
+            ),
+            (
+                "sealr.profile.tar-gzip.ustar-portable.v2",
+                "8fc12fc57d5296d5241cde73275823a96f29fd9325ba5b42a86c696d673f0519",
+                "sealrTreeV4",
+            ),
+            (
+                "sealr.profile.tar.gnu-longname-portable.v2",
+                "ae1c470ad216d19a5a9efaf28e94c032347f16e84b9df9f685b218c5f0a3f16c",
+                "sealrTreeV6",
+            ),
+            (
+                "sealr.profile.tar-gzip.gnu-longname-portable.v2",
+                "50fb9abea9be132d351c922a6bb71e050f1d7dcadb381720ba217620958408f4",
+                "sealrTreeV8",
+            ),
+            (
+                "sealr.profile.tar.pax-portable.v2",
+                "c69c299195cbacdec5608fefcabca559a84bd1864b3267ae6af33c2ed1cbc49f",
+                "sealrTreeV13",
+            ),
+            (
+                "sealr.profile.tar-gzip.pax-portable.v2",
+                "8bcba62667d99bb94df0eb8794cdd466414f217174acf8b300d8ae6d74a40fd7",
+                "sealrTreeV14",
+            ),
+        ];
+        for (profile_id, profile_digest, layout_encoding) in v2_cases {
+            let mut v2_receipt: serde_json::Value = serde_json::from_slice(&receipt).unwrap();
+            v2_receipt["identities"]["interpretation"]["id"] = json!(profile_id);
+            v2_receipt["identities"]["interpretation"]["digest"]["sha256"] = json!(profile_digest);
+            v2_receipt["identities"]["layout"] = json!({ layout_encoding: "c".repeat(64) });
+            assert!(
+                verify_canonical_evidence(&view, &canonical(&v2_receipt), None).is_ok(),
+                "{profile_id} with {layout_encoding} should verify"
+            );
+            v2_receipt["identities"]["interpretation"]["digest"]["sha256"] = json!("0".repeat(64));
+            assert!(
+                verify_canonical_evidence(&view, &canonical(&v2_receipt), None).is_err(),
+                "{profile_id} wrong digest should fail"
+            );
+        }
     }
 }

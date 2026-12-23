@@ -26,11 +26,17 @@ Every public profile constant in `crates/sealr/src/ir.rs` appears exactly once.
 | `sealr.profile.zip.strict-ascii.v2` | preview |
 | `sealr.profile.zip64.strict-ascii.v1` | preview |
 | `sealr.profile.tar.ustar-portable.v1` | preview |
+| `sealr.profile.tar.ustar-portable.v2` | preview |
 | `sealr.profile.tar-gzip.ustar-portable.v1` | preview |
+| `sealr.profile.tar-gzip.ustar-portable.v2` | preview |
 | `sealr.profile.tar.pax-portable.v1` | preview |
+| `sealr.profile.tar.pax-portable.v2` | preview |
 | `sealr.profile.tar.gnu-longname-portable.v1` | preview |
+| `sealr.profile.tar.gnu-longname-portable.v2` | preview |
 | `sealr.profile.tar-gzip.pax-portable.v1` | preview |
+| `sealr.profile.tar-gzip.pax-portable.v2` | preview |
 | `sealr.profile.tar-gzip.gnu-longname-portable.v1` | preview |
+| `sealr.profile.tar-gzip.gnu-longname-portable.v2` | preview |
 | `sealr.profile.tar-zstd.ustar-portable.v1` | preview |
 | `sealr.profile.tar-xz.ustar-portable.v1` | preview |
 | `sealr.profile.tar-bzip2.ustar-portable.v1` | preview |
@@ -85,6 +91,8 @@ Wheel consumer identities are in the first-pilot bundle. Tree encodings are rele
 | `sealrTreeV10` | preview |
 | `sealrTreeV11` | preview |
 | `sealrTreeV12` | preview |
+| `sealrTreeV13` | preview |
+| `sealrTreeV14` | preview |
 
 ## Evidence schemas
 
