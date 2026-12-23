@@ -653,9 +653,24 @@ impl VerifiedArchive {
                 capacity,
             ),
             #[cfg(target_os = "linux")]
-            VerifiedArchiveBackend::Supervised(authority) => authority
-                .read_member(canonical_path, max_bytes)
-                .map_err(|error| error.into_member_read_error(canonical_path)),
+            VerifiedArchiveBackend::Supervised(authority) => {
+                if expected_size > crate::semantic_record::MAX_ISOLATED_READ_BYTES {
+                    return Err(MemberReadError::new(
+                        MemberReadErrorKind::LimitExceeded,
+                        canonical_path,
+                        format!(
+                            "member size {expected_size} exceeds isolated read ceiling {}",
+                            crate::semantic_record::MAX_ISOLATED_READ_BYTES
+                        ),
+                    ));
+                }
+                authority
+                    .read_member(
+                        canonical_path,
+                        max_bytes.min(crate::semantic_record::MAX_ISOLATED_READ_BYTES),
+                    )
+                    .map_err(|error| error.into_member_read_error(canonical_path))
+            }
         }
     }
 

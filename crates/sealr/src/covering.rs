@@ -1138,7 +1138,7 @@ pub(crate) fn audit_xz_wrapper_covering(
     let index_bytes = snapshot
         .read_vec(evidence.index.offset, evidence.index.len)
         .map_err(|_| fail("xz index is outside the original snapshot"))?;
-    if index_bytes.first() != Some(&0) {
+    if index_bytes.len() < 8 || index_bytes.first() != Some(&0) {
         return Err(fail("xz index indicator is missing"));
     }
     let crc_offset = index_bytes.len() - 4;
@@ -1152,10 +1152,31 @@ pub(crate) fn audit_xz_wrapper_covering(
     {
         return Err(fail("xz index CRC32 disagrees with its bytes"));
     }
+    let mut index_cursor = 1_usize;
+    let index_records = crate::xz::decode_varint(&index_bytes[..crc_offset], &mut index_cursor)
+        .map_err(|_| fail("xz index record count is invalid"))?;
+    if index_records != evidence.blocks.len() as u64 {
+        return Err(fail("xz index record count disagrees with the evidence"));
+    }
 
     let mut expected_offset = 12_u64;
     let mut uncompressed_total = 0_u64;
     for block in &evidence.blocks {
+        let index_unpadded =
+            crate::xz::decode_varint(&index_bytes[..crc_offset], &mut index_cursor)
+                .map_err(|_| fail("xz index unpadded size is invalid"))?;
+        let index_uncompressed =
+            crate::xz::decode_varint(&index_bytes[..crc_offset], &mut index_cursor)
+                .map_err(|_| fail("xz index uncompressed size is invalid"))?;
+        let expected_unpadded = block
+            .header
+            .len
+            .checked_add(block.compressed.len)
+            .and_then(|value| value.checked_add(block.check.len))
+            .ok_or_else(|| fail("xz block unpadded size overflowed u64"))?;
+        if index_unpadded != expected_unpadded || index_uncompressed != block.uncompressed_len {
+            return Err(fail("xz index record disagrees with block evidence"));
+        }
         if block.header.offset != expected_offset
             || block.header.len < 8
             || block.header.len % 4 != 0
@@ -1198,6 +1219,61 @@ pub(crate) fn audit_xz_wrapper_covering(
         if block.dict_size > MAX_DICT_BYTES {
             return Err(fail("xz dictionary evidence exceeds the profile ceiling"));
         }
+        let header_body = &header_bytes[..crc_at];
+        let mut header_cursor = 2_usize;
+        let header_declared_compressed = if flags & 0x40 != 0 {
+            Some(
+                crate::xz::decode_varint(header_body, &mut header_cursor)
+                    .map_err(|_| fail("xz block header declared compressed size is invalid"))?,
+            )
+        } else {
+            None
+        };
+        let header_declared_uncompressed = if flags & 0x80 != 0 {
+            Some(
+                crate::xz::decode_varint(header_body, &mut header_cursor)
+                    .map_err(|_| fail("xz block header declared uncompressed size is invalid"))?,
+            )
+        } else {
+            None
+        };
+        if header_declared_compressed != block.declared_compressed
+            || header_declared_uncompressed != block.declared_uncompressed
+        {
+            return Err(fail(
+                "xz block header declared sizes disagree with evidence",
+            ));
+        }
+        let filter_id = crate::xz::decode_varint(header_body, &mut header_cursor)
+            .map_err(|_| fail("xz block header filter id is invalid"))?;
+        if filter_id != crate::xz::LZMA2_FILTER_ID {
+            return Err(fail("xz block header filter is outside the LZMA2 profile"));
+        }
+        let props_len = crate::xz::decode_varint(header_body, &mut header_cursor)
+            .map_err(|_| fail("xz block header filter properties length is invalid"))?;
+        if props_len != 1 {
+            return Err(fail("xz block header LZMA2 properties length is invalid"));
+        }
+        let dict_property = *header_body
+            .get(header_cursor)
+            .ok_or_else(|| fail("xz block header LZMA2 dictionary property is truncated"))?;
+        header_cursor += 1;
+        if dict_property > 40 {
+            return Err(fail("xz block header LZMA2 dictionary property is invalid"));
+        }
+        let header_dict_size = if dict_property == 40 {
+            u32::MAX
+        } else {
+            (2 | (u32::from(dict_property) & 1)) << (dict_property / 2 + 11)
+        };
+        if header_dict_size != block.dict_size {
+            return Err(fail(
+                "xz block header dictionary size disagrees with evidence",
+            ));
+        }
+        if header_body[header_cursor..].iter().any(|byte| *byte != 0) {
+            return Err(fail("xz block header padding is not zero"));
+        }
         if block.compressed.offset != block.header.offset + block.header.len
             || block.compressed.len == 0
             || block.padding.offset
@@ -1230,6 +1306,15 @@ pub(crate) fn audit_xz_wrapper_covering(
     }
     if expected_offset != evidence.index.offset {
         return Err(fail("xz blocks do not exactly tile the block region"));
+    }
+    while !index_cursor.is_multiple_of(4) {
+        if index_bytes.get(index_cursor).copied() != Some(0) {
+            return Err(fail("xz index padding is not zero"));
+        }
+        index_cursor += 1;
+    }
+    if index_cursor != crc_offset {
+        return Err(fail("xz index length disagrees with its records"));
     }
     if uncompressed_total != evidence.derived_output_len {
         return Err(fail(
@@ -3134,6 +3219,12 @@ fn audit_zip_covering_inner<'member>(
                 inconsistent("central header is shorter than 46 bytes").on(&member.decoded_name)
             );
         }
+        if source_ranges.compressed_payload.len != evidence.declared_comp_size {
+            return Err(inconsistent(
+                "compressed payload range disagrees with declared compressed size",
+            )
+            .on(&member.decoded_name));
+        }
         if let Some(snapshot) = snapshot {
             let mut lfh = [0_u8; 4];
             snapshot
@@ -4280,10 +4371,73 @@ mod tests {
             FindingCode::CoveringInconsistent
         );
 
-        let mut ir = original;
+        let mut ir = original.clone();
         zip_member_mut(&mut ir, 0).source_ranges.local_header.offset = u64::MAX;
         assert_eq!(
             covering_error(&bytes, &ir).code,
+            FindingCode::CoveringInconsistent
+        );
+
+        let mut ir = original;
+        zip_member_mut(&mut ir, 0).declared_comp_size += 1;
+        assert_eq!(
+            covering_error(&bytes, &ir).code,
+            FindingCode::CoveringInconsistent
+        );
+    }
+
+    #[test]
+    fn xz_wrapper_covering_cross_checks_index_records_and_block_header_fields() {
+        let tar_xz_hex = "fd377a585a0000016922de360200210116000000742fe5a3e007ff00705d\
+            00369a4adff3ff4173689225555d5c3da569f20e0f1e46ed67823a5dcf0c5c5749d5f12bb878efa1897bcf\
+            a2a38633f7d28fc607eaad183da7c2063caa76c99a73e3434b174e4fa5f5dd59582a4d6308d2ffca92620a\
+            f736cdb6f7b1240ae87699d3cfb3eb7748f4ff4a5b315efe8cd37d005999950c0001880180100000937ea9\
+            fd3e300d8b020000000001595a";
+        let bytes: Vec<u8> = tar_xz_hex
+            .as_bytes()
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .map(|pair| u8::from_str_radix(std::str::from_utf8(pair).unwrap(), 16).unwrap())
+            .collect();
+        let policy = crate::Policy::default_v9();
+        let out = crate::apply_with_options(
+            crate::Request {
+                source: crate::Source::Bytes {
+                    path: Some("archive.tar.xz"),
+                    data: &bytes,
+                },
+                policy: &policy,
+                dest: None,
+            },
+            &crate::ApplyOptions::new().with_tar_xz_interpretation_profile(
+                crate::TarXzInterpretationProfile::UstarPortableV1,
+            ),
+        );
+        let ir = out.archive_ir().expect("admitted tar.xz archive");
+        let crate::ir::ArchiveEvidence::TarXz(ref tar_xz) = ir.evidence else {
+            panic!("expected TarXz archive evidence");
+        };
+        let original = tar_xz.xz.clone();
+        let snapshot = crate::snapshot::SourceSnapshot::borrowed(None, &bytes);
+        audit_xz_wrapper_covering(&snapshot, &original).expect("valid tar.xz audits cleanly");
+
+        let mut forged_dict = original.clone();
+        forged_dict.blocks[0].dict_size = 4096;
+        assert_eq!(
+            audit_xz_wrapper_covering(&snapshot, &forged_dict)
+                .unwrap_err()
+                .code,
+            FindingCode::CoveringInconsistent
+        );
+
+        let mut forged_unpadded = original;
+        forged_unpadded.blocks[0].compressed.len =
+            forged_unpadded.blocks[0].compressed.len.saturating_sub(4);
+        assert_eq!(
+            audit_xz_wrapper_covering(&snapshot, &forged_unpadded)
+                .unwrap_err()
+                .code,
             FindingCode::CoveringInconsistent
         );
     }

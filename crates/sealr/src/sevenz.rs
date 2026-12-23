@@ -49,6 +49,13 @@ const K_START_POS: u64 = 0x18;
 const K_DUMMY: u64 = 0x19;
 
 const FILE_ATTRIBUTE_DIRECTORY: u32 = 0x10;
+const FILE_ATTRIBUTE_DEVICE: u32 = 0x40;
+const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x0400;
+const UNIX_MODE_TYPE_MASK: u16 = 0xF000;
+const UNIX_MODE_SPECIAL_PERM_MASK: u16 = 0x0E00;
+const UNIX_MODE_DIR: u16 = 0x4000;
+const UNIX_MODE_REG: u16 = 0x8000;
+const UNIX_MODE_LNK: u16 = 0xA000;
 
 /// One member of the restricted Copy container: a regular file, an empty
 /// file, or a directory, with the Copy payload's exact original-domain range.
@@ -409,12 +416,44 @@ pub(crate) fn parse_copy_portable_v1(
                 substream.declared_crc,
             )
         };
-        if let Some(attributes) = attributes
-            && (attributes & FILE_ATTRIBUTE_DIRECTORY != 0) != is_dir
-        {
-            return Err(structure(
-                "a 7z directory attribute disagrees with the empty-stream matrix",
-            ));
+        if let Some(attributes) = attributes {
+            if (attributes & FILE_ATTRIBUTE_DIRECTORY != 0) != is_dir {
+                return Err(structure(
+                    "a 7z directory attribute disagrees with the empty-stream matrix",
+                ));
+            }
+            if attributes & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+                return Err(unsupported(
+                    "7z Windows reparse-point attributes are outside the restricted profile",
+                ));
+            }
+            if attributes & FILE_ATTRIBUTE_DEVICE != 0 {
+                return Err(unsupported(
+                    "7z Windows device attributes are outside the restricted profile",
+                ));
+            }
+            let unix_mode = (attributes >> 16) as u16;
+            let unix_kind = unix_mode & UNIX_MODE_TYPE_MASK;
+            if unix_kind == UNIX_MODE_LNK {
+                return Err(unsupported(
+                    "7z Unix symlink attributes are outside the restricted profile",
+                ));
+            }
+            if unix_kind != 0 && unix_kind != UNIX_MODE_DIR && unix_kind != UNIX_MODE_REG {
+                return Err(unsupported(
+                    "7z Unix special-file attributes are outside the restricted profile",
+                ));
+            }
+            if (unix_kind == UNIX_MODE_DIR && !is_dir) || (unix_kind == UNIX_MODE_REG && is_dir) {
+                return Err(structure(
+                    "7z Unix mode disagrees with the empty-stream matrix",
+                ));
+            }
+            if unix_mode & UNIX_MODE_SPECIAL_PERM_MASK != 0 {
+                return Err(unsupported(
+                    "7z setuid, setgid, or sticky mode bits are outside the restricted profile",
+                ));
+            }
         }
         members.push(SevenZMember {
             raw_name_bytes,
@@ -647,22 +686,26 @@ fn parse_streams_info(reader: &mut HeaderReader<'_>) -> Result<StreamsInfo, Find
     }
     let num_pack = reader.bounded_count("pack-stream count")?;
     let mut pack_sizes = Vec::with_capacity(num_pack);
+    let mut saw_pack_sizes = false;
     let mut pack_crcs: Vec<Option<u32>> = vec![None; num_pack];
+    let mut saw_pack_crc = false;
     loop {
         match reader.number("pack info property")? {
             K_END => break,
             K_SIZE => {
-                if !pack_sizes.is_empty() {
+                if saw_pack_sizes {
                     return Err(structure("duplicate 7z pack-size record"));
                 }
+                saw_pack_sizes = true;
                 for _ in 0..num_pack {
                     pack_sizes.push(reader.number("pack size")?);
                 }
-                if pack_sizes.is_empty() && num_pack > 0 {
-                    return Err(structure("7z pack sizes are missing"));
-                }
             }
             K_CRC => {
+                if saw_pack_crc {
+                    return Err(structure("duplicate 7z pack-digest record"));
+                }
+                saw_pack_crc = true;
                 pack_crcs = reader.digests(num_pack, "pack digests")?;
             }
             other => {
@@ -729,10 +772,15 @@ fn parse_streams_info(reader: &mut HeaderReader<'_>) -> Result<StreamsInfo, Find
         unpack_sizes.push(reader.number("folder unpack size")?);
     }
     let mut folder_crcs: Vec<Option<u32>> = vec![None; num_folders];
+    let mut saw_folder_crc = false;
     loop {
         match reader.number("coders info property")? {
             K_END => break,
             K_CRC => {
+                if saw_folder_crc {
+                    return Err(structure("duplicate 7z folder-digest record"));
+                }
+                saw_folder_crc = true;
                 folder_crcs = reader.digests(num_folders, "folder digests")?;
             }
             other => {
@@ -896,6 +944,10 @@ fn parse_files_info(reader: &mut HeaderReader<'_>, max_files: u64) -> Result<Fil
     let mut names: Option<Vec<(Vec<u8>, String)>> = None;
     let mut attributes: Vec<Option<u32>> = vec![None; num_files];
     let mut mtimes: Vec<Option<u64>> = vec![None; num_files];
+    let mut saw_ctime = false;
+    let mut saw_atime = false;
+    let mut saw_mtime = false;
+    let mut saw_win_attributes = false;
     let mut name_region_bytes = 0_u64;
     let mut dummy_bytes = 0_u64;
 
@@ -950,13 +1002,32 @@ fn parse_files_info(reader: &mut HeaderReader<'_>, max_files: u64) -> Result<Fil
                 let region = reader.take(region_len, "name region")?;
                 names = Some(decode_names(region, num_files)?);
             }
-            K_CTIME | K_ATIME => {
+            K_CTIME => {
+                if saw_ctime {
+                    return Err(structure("duplicate 7z creation-time record"));
+                }
+                saw_ctime = true;
+                let _ = parse_time_record(reader, num_files, "time record")?;
+            }
+            K_ATIME => {
+                if saw_atime {
+                    return Err(structure("duplicate 7z access-time record"));
+                }
+                saw_atime = true;
                 let _ = parse_time_record(reader, num_files, "time record")?;
             }
             K_MTIME => {
+                if saw_mtime {
+                    return Err(structure("duplicate 7z modification-time record"));
+                }
+                saw_mtime = true;
                 mtimes = parse_time_record(reader, num_files, "modification-time record")?;
             }
             K_WIN_ATTRIBUTES => {
+                if saw_win_attributes {
+                    return Err(structure("duplicate 7z attribute record"));
+                }
+                saw_win_attributes = true;
                 let defined = parse_defined_vector(reader, num_files, "attribute record")?;
                 let external = reader.byte("attribute external flag")?;
                 if external != 0 {
@@ -1531,5 +1602,168 @@ mod tests {
         };
         let err = reader.digests(1_000_000, "test digests").unwrap_err();
         assert_eq!(err.code, FindingCode::SevenZInvalidStructure);
+    }
+
+    fn build_single_file_copy_7z(
+        attributes: Option<u32>,
+        corrupt_pack_crc: bool,
+        duplicate_folder_crc: bool,
+        duplicate_win_attrs: bool,
+        duplicate_mtime: bool,
+        duplicate_ctime: bool,
+        duplicate_atime: bool,
+    ) -> Vec<u8> {
+        let payload = b"hello.txt";
+        let payload_crc = crc32(payload);
+        let name_utf16: Vec<u8> = "target.txt\0"
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let mut header = vec![
+            K_HEADER as u8,
+            K_MAIN_STREAMS as u8,
+            K_PACK_INFO as u8,
+            0x00,
+            0x01,
+            K_SIZE as u8,
+        ];
+        push_7z_uint64(&mut header, payload.len() as u64);
+        if corrupt_pack_crc {
+            header.extend_from_slice(&[K_CRC as u8, 0x01]);
+            header.extend_from_slice(&0xDEAD_BEEF_u32.to_le_bytes());
+            header.extend_from_slice(&[K_CRC as u8, 0x01]);
+            header.extend_from_slice(&payload_crc.to_le_bytes());
+        }
+        header.push(K_END as u8);
+
+        header.extend_from_slice(&[
+            K_UNPACK_INFO as u8,
+            K_FOLDER as u8,
+            0x01,
+            0x00,
+            0x01,
+            0x01,
+            0x00,
+        ]);
+        header.push(K_CODERS_UNPACK_SIZE as u8);
+        push_7z_uint64(&mut header, payload.len() as u64);
+        header.extend_from_slice(&[K_CRC as u8, 0x01]);
+        header.extend_from_slice(
+            &if duplicate_folder_crc {
+                0xDEAD_BEEF_u32
+            } else {
+                payload_crc
+            }
+            .to_le_bytes(),
+        );
+        if duplicate_folder_crc {
+            header.extend_from_slice(&[K_CRC as u8, 0x00]);
+        }
+        header.push(K_END as u8);
+        header.push(K_END as u8);
+
+        header.extend_from_slice(&[K_FILES_INFO as u8, 0x01, K_NAME as u8]);
+        push_7z_uint64(&mut header, (1 + name_utf16.len()) as u64);
+        header.push(0x00);
+        header.extend_from_slice(&name_utf16);
+
+        if duplicate_ctime {
+            header.extend_from_slice(&[
+                K_CTIME as u8,
+                0x03,
+                0x00,
+                0x00,
+                0x00,
+                K_CTIME as u8,
+                0x03,
+                0x00,
+                0x00,
+                0x00,
+            ]);
+        }
+        if duplicate_atime {
+            header.extend_from_slice(&[
+                K_ATIME as u8,
+                0x03,
+                0x00,
+                0x00,
+                0x00,
+                K_ATIME as u8,
+                0x03,
+                0x00,
+                0x00,
+                0x00,
+            ]);
+        }
+        if duplicate_mtime {
+            header.extend_from_slice(&[
+                K_MTIME as u8,
+                0x03,
+                0x00,
+                0x00,
+                0x00,
+                K_MTIME as u8,
+                0x03,
+                0x00,
+                0x00,
+                0x00,
+            ]);
+        }
+        if let Some(attr) = attributes {
+            header.extend_from_slice(&[K_WIN_ATTRIBUTES as u8, 0x06, 0x01, 0x00]);
+            header.extend_from_slice(&attr.to_le_bytes());
+        }
+        if duplicate_win_attrs {
+            header.extend_from_slice(&[K_WIN_ATTRIBUTES as u8, 0x06, 0x01, 0x00]);
+            header.extend_from_slice(&0x0000_0020_u32.to_le_bytes());
+        }
+        header.push(K_END as u8);
+        header.push(K_END as u8);
+
+        let mut archive = Vec::with_capacity(32 + payload.len() + header.len());
+        archive.extend_from_slice(&SIGNATURE);
+        archive.extend_from_slice(&[0x00, 0x04]);
+        archive.extend_from_slice(&[0_u8; 4]);
+        archive.extend_from_slice(&(payload.len() as u64).to_le_bytes());
+        archive.extend_from_slice(&(header.len() as u64).to_le_bytes());
+        archive.extend_from_slice(&crc32(&header).to_le_bytes());
+        let start_crc = crc32(&archive[12..32]);
+        archive[8..12].copy_from_slice(&start_crc.to_le_bytes());
+        archive.extend_from_slice(payload);
+        archive.extend_from_slice(&header);
+        archive
+    }
+
+    #[test]
+    fn copy_profile_rejects_symlinks_reparse_points_special_files_and_duplicate_records() {
+        let regular =
+            build_single_file_copy_7z(Some(0x81A4_0020), false, false, false, false, false, false);
+        assert!(parse(&regular).is_ok());
+
+        for (attr, expected_code) in [
+            (0xA1FF_0020_u32, FindingCode::FormatUnsupported), // Unix symlink
+            (0x0000_0420_u32, FindingCode::FormatUnsupported), // Windows reparse point
+            (0x0000_0040_u32, FindingCode::FormatUnsupported), // Windows device
+            (0x11B4_0020_u32, FindingCode::FormatUnsupported), // Unix FIFO
+            (0x89ED_0020_u32, FindingCode::FormatUnsupported), // setuid regular file
+            (0x41ED_0020_u32, FindingCode::SevenZInvalidStructure), // S_IFDIR on regular file
+        ] {
+            let crafted =
+                build_single_file_copy_7z(Some(attr), false, false, false, false, false, false);
+            let err = parse(&crafted).unwrap_err();
+            assert_eq!(err.code, expected_code, "attr {attr:#010x}: {:?}", err);
+        }
+
+        for crafted in [
+            build_single_file_copy_7z(None, true, false, false, false, false, false),
+            build_single_file_copy_7z(None, false, true, false, false, false, false),
+            build_single_file_copy_7z(Some(0xA1FF_0020), false, false, true, false, false, false),
+            build_single_file_copy_7z(None, false, false, false, true, false, false),
+            build_single_file_copy_7z(None, false, false, false, false, true, false),
+            build_single_file_copy_7z(None, false, false, false, false, false, true),
+        ] {
+            let err = parse(&crafted).unwrap_err();
+            assert_eq!(err.code, FindingCode::SevenZInvalidStructure, "{err:?}");
+        }
     }
 }

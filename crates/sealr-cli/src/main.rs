@@ -586,21 +586,34 @@ fn main() -> ExitCode {
         }
         return ExitCode::from(out.cli_exit_code());
     }
-    let mut view_writer: Box<dyn Write> = match view_output {
-        Some(claimed) => Box::new(claimed.into_file()),
-        None => Box::new(io::stdout().lock()),
+    let (mut view_output, mut receipt_output) = (view_output, receipt_output);
+    let (view_ok, receipt_ok) = {
+        let mut view_writer: Box<dyn Write> = match view_output.as_mut() {
+            Some(claimed) => Box::new(&mut claimed.file),
+            None => Box::new(io::stdout().lock()),
+        };
+        let mut receipt_writer: Box<dyn Write> = match receipt_output.as_mut() {
+            Some(claimed) => Box::new(&mut claimed.file),
+            None => Box::new(io::stderr().lock()),
+        };
+        write_output_pair(
+            &mut view_writer,
+            &mut receipt_writer,
+            &out.view,
+            &out.receipt,
+        )
     };
-    let mut receipt_writer: Box<dyn Write> = match receipt_output {
-        Some(claimed) => Box::new(claimed.into_file()),
-        None => Box::new(io::stderr().lock()),
-    };
-    write_outputs(
-        &mut view_writer,
-        &mut receipt_writer,
-        &out.view,
-        &out.receipt,
-        out.cli_exit_code(),
-    )
+    if !view_ok && let Some(view) = view_output {
+        view.discard();
+    }
+    if !receipt_ok && let Some(receipt) = receipt_output {
+        receipt.discard();
+    }
+    if !view_ok || !receipt_ok {
+        ExitCode::FAILURE
+    } else {
+        ExitCode::from(out.cli_exit_code())
+    }
 }
 
 /// Read, parse, and validate one JSON policy document, or explain exactly
@@ -1067,6 +1080,18 @@ fn write_json(writer: &mut impl Write, value: &impl Serialize) -> io::Result<()>
     writer.write_all(b"\n")
 }
 
+fn write_output_pair(
+    view_writer: &mut impl Write,
+    receipt_writer: &mut impl Write,
+    view: &impl Serialize,
+    receipt: &impl Serialize,
+) -> (bool, bool) {
+    let view_ok = write_json(view_writer, view).is_ok();
+    let receipt_ok = write_json(receipt_writer, receipt).is_ok();
+    (view_ok, receipt_ok)
+}
+
+#[cfg_attr(not(test), allow(dead_code))]
 fn write_outputs(
     view_writer: &mut impl Write,
     receipt_writer: &mut impl Write,
@@ -1074,9 +1099,8 @@ fn write_outputs(
     receipt: &impl Serialize,
     semantic_exit_code: u8,
 ) -> ExitCode {
-    let view_result = write_json(view_writer, view);
-    let receipt_result = write_json(receipt_writer, receipt);
-    if view_result.is_err() || receipt_result.is_err() {
+    let (view_ok, receipt_ok) = write_output_pair(view_writer, receipt_writer, view, receipt);
+    if !view_ok || !receipt_ok {
         ExitCode::FAILURE
     } else {
         ExitCode::from(semantic_exit_code)

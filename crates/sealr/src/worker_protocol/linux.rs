@@ -83,7 +83,13 @@ pub fn send_packet<Fd: AsFd>(
     if !descriptors.is_empty() && !ancillary.push(SendAncillaryMessage::ScmRights(descriptors)) {
         return Err(TransportError::AncillaryCapacity);
     }
-    let written = sendmsg(socket.as_fd(), &iov, &mut ancillary, SendFlags::NOSIGNAL)?;
+    let written = loop {
+        match sendmsg(socket.as_fd(), &iov, &mut ancillary, SendFlags::NOSIGNAL) {
+            Ok(written) => break written,
+            Err(rustix::io::Errno::INTR) => {}
+            Err(error) => return Err(error.into()),
+        }
+    };
     if written != FRAME_LEN {
         return Err(TransportError::ShortSend(written));
     }
@@ -123,32 +129,40 @@ pub fn receive_packet<Fd: AsFd>(
 ) -> Result<(Frame, Vec<OwnedFd>), TransportError> {
     let mut encoded = [0_u8; FRAME_LEN];
     let mut control = [0_usize; RECEIVE_CONTROL_WORDS];
-    let mut iov = libc::iovec {
-        iov_base: encoded.as_mut_ptr().cast(),
-        iov_len: encoded.len(),
-    };
-    // SAFETY: an all-zero msghdr is a valid starting state. The initialized
-    // data and aligned control buffers remain live and exclusively borrowed
-    // for the syscall, and their exact capacities are supplied to the kernel.
-    let mut message = unsafe { std::mem::zeroed::<libc::msghdr>() };
-    message.msg_iov = std::ptr::from_mut(&mut iov);
-    message.msg_iovlen = 1;
-    message.msg_control = control.as_mut_ptr().cast();
-    message.msg_controllen = checked_convert(std::mem::size_of_val(&control)).ok_or(
-        TransportError::MalformedAncillary("control capacity is unrepresentable"),
-    )?;
-    // SAFETY: every pointer in message references the live buffers above.
-    // MSG_CMSG_CLOEXEC makes every installed descriptor close-on-exec before
-    // it becomes visible to userspace.
-    let received = unsafe {
-        libc::recvmsg(
-            socket.as_fd().as_raw_fd(),
-            std::ptr::from_mut(&mut message),
-            libc::MSG_CMSG_CLOEXEC,
-        )
-    };
-    if received < 0 {
-        return Err(TransportError::System(std::io::Error::last_os_error()));
+    let mut received;
+    let mut message;
+    loop {
+        let mut iov = libc::iovec {
+            iov_base: encoded.as_mut_ptr().cast(),
+            iov_len: encoded.len(),
+        };
+        // SAFETY: an all-zero msghdr is a valid starting state. The initialized
+        // data and aligned control buffers remain live and exclusively borrowed
+        // for the syscall, and their exact capacities are supplied to the kernel.
+        message = unsafe { std::mem::zeroed::<libc::msghdr>() };
+        message.msg_iov = std::ptr::from_mut(&mut iov);
+        message.msg_iovlen = 1;
+        message.msg_control = control.as_mut_ptr().cast();
+        message.msg_controllen = checked_convert(std::mem::size_of_val(&control)).ok_or(
+            TransportError::MalformedAncillary("control capacity is unrepresentable"),
+        )?;
+        // SAFETY: every pointer in message references the live buffers above.
+        // MSG_CMSG_CLOEXEC makes every installed descriptor close-on-exec before
+        // it becomes visible to userspace.
+        received = unsafe {
+            libc::recvmsg(
+                socket.as_fd().as_raw_fd(),
+                std::ptr::from_mut(&mut message),
+                libc::MSG_CMSG_CLOEXEC,
+            )
+        };
+        if received >= 0 {
+            break;
+        }
+        let error = std::io::Error::last_os_error();
+        if error.kind() != std::io::ErrorKind::Interrupted {
+            return Err(TransportError::System(error));
+        }
     }
 
     let control_len = checked_convert(message.msg_controllen).ok_or(

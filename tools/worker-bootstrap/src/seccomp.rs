@@ -58,6 +58,35 @@ const DENIED_SYSCALLS: &[libc::c_long] = &[
     libc::SYS_listen,
     libc::SYS_accept,
     libc::SYS_accept4,
+    libc::SYS_ptrace,
+    libc::SYS_process_vm_readv,
+    libc::SYS_process_vm_writev,
+    libc::SYS_pidfd_open,
+    libc::SYS_pidfd_getfd,
+    libc::SYS_pidfd_send_signal,
+    libc::SYS_kill,
+    libc::SYS_rt_sigqueueinfo,
+    libc::SYS_rt_tgsigqueueinfo,
+    libc::SYS_io_uring_setup,
+    libc::SYS_io_uring_enter,
+    libc::SYS_io_uring_register,
+    libc::SYS_userfaultfd,
+    libc::SYS_bpf,
+    libc::SYS_perf_event_open,
+    libc::SYS_open_by_handle_at,
+    libc::SYS_seccomp,
+    libc::SYS_keyctl,
+    libc::SYS_add_key,
+    libc::SYS_request_key,
+    libc::SYS_shmget,
+    libc::SYS_shmat,
+    libc::SYS_shmctl,
+    libc::SYS_msgget,
+    libc::SYS_semget,
+    libc::SYS_mq_open,
+    libc::SYS_fallocate,
+    libc::SYS_utimensat,
+    libc::SYS_rmdir,
 ];
 
 pub(crate) fn install_and_verify(stage: Option<BorrowedFd<'_>>) -> Result<(), SeccompError> {
@@ -252,6 +281,44 @@ fn verify_denied_syscalls(stage: Option<BorrowedFd<'_>>) -> Result<(), SeccompEr
                 0_u32,
             ),
         )?;
+        expect_permission_denied(
+            "ptrace",
+            libc::syscall(libc::SYS_ptrace, -1_i32, -1_i32, 0_usize, 0_usize),
+        )?;
+        expect_permission_denied(
+            "process_vm_readv",
+            libc::syscall(
+                libc::SYS_process_vm_readv,
+                -1_i32,
+                std::ptr::null::<libc::iovec>(),
+                0_usize,
+                std::ptr::null::<libc::iovec>(),
+                0_usize,
+                0_usize,
+            ),
+        )?;
+        expect_permission_denied(
+            "io_uring_setup",
+            libc::syscall(
+                libc::SYS_io_uring_setup,
+                0_u32,
+                std::ptr::null_mut::<libc::c_void>(),
+            ),
+        )?;
+        expect_permission_denied(
+            "bpf",
+            libc::syscall(
+                libc::SYS_bpf,
+                -1_i32,
+                std::ptr::null::<libc::c_void>(),
+                0_u32,
+            ),
+        )?;
+        expect_permission_denied(
+            "keyctl",
+            libc::syscall(libc::SYS_keyctl, -1_i32, 0_usize, 0_usize, 0_usize, 0_usize),
+        )?;
+        expect_permission_denied("kill", libc::syscall(libc::SYS_kill, -1_i32, -1_i32))?;
     }
 
     if let Some(stage) = stage {

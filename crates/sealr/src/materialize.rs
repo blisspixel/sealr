@@ -497,6 +497,15 @@ impl From<Finding> for MaterializationSetupError {
     }
 }
 
+#[cfg(any(target_os = "linux", target_os = "macos"))]
+struct StageRetentionFile {
+    parent: CapDir,
+    name: PathBuf,
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "macos")))]
+type StageRetentionFile = PathBuf;
+
 pub(crate) struct CapabilityMaterializer {
     parent: CapDir,
     #[cfg(test)]
@@ -525,7 +534,7 @@ pub(crate) struct CapabilityMaterializer {
     witness: Option<crate::stage_witness::StageWitness>,
     /// Caller-chosen file holding the stage-retention record, when requested.
     /// It is removed after the stage itself is removed or published.
-    retention_file: Option<PathBuf>,
+    retention_file: Option<StageRetentionFile>,
     retention_discard_error: Option<Finding>,
 }
 
@@ -1185,7 +1194,7 @@ impl CapabilityMaterializer {
 
     #[cfg(any(target_os = "linux", target_os = "macos"))]
     fn persist_stage_retention_unix(&mut self, path: &Path) -> Result<(), Finding> {
-        use cap_std::fs::MetadataExt;
+        use cap_std::fs::{MetadataExt, OpenOptionsExt};
 
         let witness = self.witness.ok_or_else(|| {
             Finding::error(
@@ -1269,6 +1278,7 @@ impl CapabilityMaterializer {
         options
             .write(true)
             .create_new(true)
+            .mode(0o600)
             .follow(FollowSymlinks::No);
         let mut file = parent
             .open_with(Path::new(name), &options)
@@ -1278,27 +1288,35 @@ impl CapabilityMaterializer {
                     format!("create stage retention record without following links: {error}"),
                 )
             })?;
-        rustix::fs::fchmod(&file, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR).map_err(
-            |error| {
-                Finding::error(
+        let cleanup_partial = |file: CapFile, context: &'static str, error: io::Error| {
+            drop(file);
+            match parent.remove_file(Path::new(name)) {
+                Ok(()) => Finding::error(FindingCode::MaterializeIo, format!("{context}: {error}")),
+                Err(remove_error) => Finding::error(
                     FindingCode::MaterializeIo,
-                    format!("restrict stage retention record: {error}"),
-                )
-            },
-        )?;
-        file.write_all(&bytes).map_err(|error| {
-            Finding::error(
-                FindingCode::MaterializeIo,
-                format!("write stage retention record: {error}"),
-            )
-        })?;
-        file.sync_all().map_err(|error| {
-            Finding::error(
-                FindingCode::MaterializeIo,
-                format!("sync stage retention record: {error}"),
-            )
-        })?;
-        self.retention_file = Some(parent_path.join(name));
+                    format!("{context}: {error}; remove incomplete record: {remove_error}"),
+                ),
+            }
+        };
+        if let Err(error) =
+            rustix::fs::fchmod(&file, rustix::fs::Mode::RUSR | rustix::fs::Mode::WUSR)
+        {
+            return Err(cleanup_partial(
+                file,
+                "restrict stage retention record",
+                error.into(),
+            ));
+        }
+        if let Err(error) = file.write_all(&bytes) {
+            return Err(cleanup_partial(file, "write stage retention record", error));
+        }
+        if let Err(error) = file.sync_all() {
+            return Err(cleanup_partial(file, "sync stage retention record", error));
+        }
+        self.retention_file = Some(StageRetentionFile {
+            parent,
+            name: PathBuf::from(name),
+        });
         #[cfg(test)]
         exit_if_retention_kill_requested();
         Ok(())
@@ -1440,14 +1458,18 @@ impl CapabilityMaterializer {
     }
 
     fn discard_stage_retention_file(&mut self) -> Result<(), Finding> {
-        let Some(path) = self.retention_file.take() else {
+        let Some(record) = self.retention_file.take() else {
             return Ok(());
         };
-        match fs::remove_file(&path) {
+        #[cfg(any(target_os = "linux", target_os = "macos"))]
+        let remove_result = record.parent.remove_file(&record.name);
+        #[cfg(not(any(target_os = "linux", target_os = "macos")))]
+        let remove_result = fs::remove_file(&record);
+        match remove_result {
             Ok(()) => Ok(()),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
             Err(error) => {
-                self.retention_file = Some(path);
+                self.retention_file = Some(record);
                 Err(Finding::error(
                     FindingCode::MaterializeCleanup,
                     format!("remove stage retention record: {error}"),
@@ -1456,16 +1478,50 @@ impl CapabilityMaterializer {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    pub(crate) fn abandon(&mut self) {
+        self.cleanup = "abandoned";
+        drop(self.root.take());
+    }
+
     pub(crate) fn abort(&mut self) -> Result<(), Finding> {
+        if self.cleanup == "removed" {
+            if self.retention_file.is_some() {
+                return self.discard_stage_retention_file();
+            }
+            return Ok(());
+        }
         if !matches!(self.cleanup, "pending" | "failed") {
             return Ok(());
         }
-        let result = match injected_cleanup_failure() {
-            Some(error) => Err(error),
-            None => match self.root.take() {
-                Some(root) => root.remove_open_dir_all(),
-                None => self.parent.remove_dir_all(&self.stage_name),
-            },
+        let result = if let Some(error) = injected_cleanup_failure() {
+            Err(error)
+        } else {
+            #[cfg(not(windows))]
+            {
+                if let Some(root) = self.root.as_ref() {
+                    match root
+                        .try_clone()
+                        .and_then(|cloned| cloned.remove_open_dir_all())
+                    {
+                        Ok(()) => {
+                            self.root = None;
+                            Ok(())
+                        }
+                        Err(error) => Err(error),
+                    }
+                } else {
+                    remove_stage_checked_by_witness(&self.parent, &self.stage_name, self.witness)
+                }
+            }
+            #[cfg(windows)]
+            {
+                if let Some(root) = self.root.take() {
+                    root.remove_open_dir_all()
+                } else {
+                    remove_stage_checked_by_witness(&self.parent, &self.stage_name, self.witness)
+                }
+            }
         };
         match result {
             Ok(()) => {
@@ -1987,6 +2043,29 @@ fn remove_matching_opened_stage(
         )
     })?;
     Ok(())
+}
+
+fn remove_stage_checked_by_witness(
+    parent: &CapDir,
+    stage_name: &Path,
+    expected: Option<crate::stage_witness::StageWitness>,
+) -> io::Result<()> {
+    let Some(recorded) = expected else {
+        return parent.remove_dir_all(stage_name);
+    };
+    let opened = parent.open_dir_nofollow(stage_name)?;
+    ensure_directory_handle_is_not_reparse(&opened)?;
+    ensure_stage_namespace_safe(&opened).map_err(finding_as_io)?;
+    let observed = retained_stage_witness(&opened)?;
+    if crate::stage_witness::compare_witnesses(Some(&recorded), observed.as_ref())
+        != crate::stage_witness::WitnessComparison::SameObject
+    {
+        return Err(io::Error::new(
+            io::ErrorKind::PermissionDenied,
+            "staging name no longer identifies the created stage object",
+        ));
+    }
+    opened.remove_open_dir_all()
 }
 
 fn retained_stage_witness(root: &CapDir) -> io::Result<Option<crate::stage_witness::StageWitness>> {
@@ -4175,5 +4254,42 @@ mod tests {
         assert_eq!(fs::read(outside.join("sentinel.txt")).unwrap(), b"outside");
         materializer.abort().unwrap();
         fs::remove_dir_all(outside).unwrap();
+    }
+
+    #[test]
+    fn failed_abort_keeps_root_until_retry_and_retries_retention_discard() {
+        let dest = temp_dest("abort-retry");
+        let records = temp_dest("abort-retry-records");
+        fs::create_dir(&records).unwrap();
+        let retention_path = records.join("stage.json");
+
+        let mut materializer = CapabilityMaterializer::create(&dest, false).unwrap();
+        materializer
+            .persist_stage_retention(&retention_path)
+            .unwrap();
+        assert!(retention_path.is_file());
+        let stage_path = materializer.stage_path();
+
+        let _guard = inject_cleanup_failures_for_current_thread(1);
+        let first_err = materializer.abort().unwrap_err();
+        assert_eq!(first_err.code, FindingCode::MaterializeCleanup);
+        assert!(materializer.root.is_some());
+        assert!(stage_path.is_dir());
+
+        materializer.abort().unwrap();
+        assert!(!stage_path.exists());
+        assert!(!retention_path.exists());
+
+        #[cfg(target_os = "linux")]
+        {
+            let dest_abandon = temp_dest("abandon");
+            let mut abandoned = CapabilityMaterializer::create(&dest_abandon, false).unwrap();
+            let abandoned_path = abandoned.stage_path();
+            abandoned.abandon();
+            drop(abandoned);
+            assert!(abandoned_path.is_dir());
+            fs::remove_dir_all(abandoned_path).unwrap();
+        }
+        fs::remove_dir_all(records).unwrap();
     }
 }
