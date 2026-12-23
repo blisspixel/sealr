@@ -30,6 +30,7 @@ Start with the [getting started guide](getting-started.md) and [illustrated CLI 
 | [Safety specification](safety.md) | Normative safety rules |
 | [Abandoned stage ownership](abandoned-stage.md) | Retained-capability ownership, cleanup evidence, and recovery of one presented stage |
 | [Publication crash](publication-crash.md) | Process death immediately before and after the no-replace rename |
+| [Block-level crash-state replay](power-loss-replay.md) | Rootless QEMU `blklogwrites` and `ext4` crash-state fault evidence (`sealr.power-loss-replay.v1`) |
 | [Threat model](threat-model.md) | Adversaries, exclusions, and parser-differential threats |
 | [Invariants](invariants.md) | Properties that implementation and evidence must preserve |
 | [Assurance](assurance.md) | Current evidence and the layered verification program |

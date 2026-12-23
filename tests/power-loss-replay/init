@@ -1,0 +1,59 @@
+#!/bin/busybox sh
+
+fail() {
+    echo "SEALR_POWER_LOSS_FAIL: $1"
+    /bin/busybox reboot -f
+    while true; do /bin/busybox sleep 1; done
+}
+
+export PATH=/bin:/sbin:/usr/bin:/usr/sbin
+/bin/busybox mount -t proc proc /proc || fail "could not mount procfs"
+/bin/busybox mount -t sysfs sysfs /sys || fail "could not mount sysfs"
+/bin/busybox mount -t devtmpfs devtmpfs /dev || fail "could not mount devtmpfs"
+/bin/busybox mkdir -p /tmp /mnt
+/bin/busybox mount -t tmpfs -o mode=1777,nosuid,nodev tmpfs /tmp || fail "could not mount tmpfs"
+export TMPDIR=/tmp
+
+if [ -f /lib/modules/load-order.txt ]; then
+    while IFS= read -r mod_rel; do
+        [ -n "$mod_rel" ] || continue
+        /bin/busybox insmod "/lib/modules/${mod_rel}" 2>/dev/null || true
+    done </lib/modules/load-order.txt
+fi
+
+i=0
+while [ ! -b /dev/vda ] && [ "$i" -lt 10 ]; do
+    /bin/busybox sleep 1
+    i=$((i + 1))
+done
+[ -b /dev/vda ] || fail "/dev/vda block device did not appear"
+
+durability=""
+scenario=""
+mount_opts="data=ordered"
+halt_mode="hard-cut"
+for argument in $(/bin/busybox cat /proc/cmdline); do
+    case "$argument" in
+        sealr.durability=*) durability="${argument#sealr.durability=}" ;;
+        sealr.scenario=*) scenario="${argument#sealr.scenario=}" ;;
+        sealr.mount_opts=*) mount_opts="${argument#sealr.mount_opts=}" ;;
+        sealr.halt_mode=*) halt_mode="${argument#sealr.halt_mode=}" ;;
+    esac
+done
+
+[ -n "$durability" ] || fail "missing sealr.durability parameter"
+[ -n "$scenario" ] || fail "missing sealr.scenario parameter"
+
+/bin/busybox mount -t ext4 -o "${mount_opts}" /dev/vda /mnt || fail "mount ext4 (${mount_opts}) failed"
+/bin/sealr-power-loss-replay guest-run \
+    --mount /mnt \
+    --dest-name published \
+    --durability "${durability}" \
+    --scenario "${scenario}" || fail "guest-run failed"
+
+echo "SEALR_POWER_LOSS_GUEST_DONE"
+if [ "${halt_mode}" = "sync-then-halt" ]; then
+    /bin/busybox sync
+fi
+/bin/busybox reboot -f
+while true; do /bin/busybox sleep 1; done

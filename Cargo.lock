@@ -622,6 +622,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "sealr-power-loss-replay"
+version = "0.1.0-alpha.20"
+dependencies = [
+ "clap",
+ "sealr",
+ "serde",
+ "serde_json",
+ "sha2",
+ "zip",
+]
+
+[[package]]
 name = "sealr-release-license-closure"
 version = "0.1.0-alpha.20"
 dependencies = [
