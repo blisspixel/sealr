@@ -11,8 +11,7 @@ compatibility profiles, a 1,500-artifact TAR compatibility pilot, opt-in
 64 KiB touched-chunk Merkle binding with bounded batch reads, ZIP32 fuzzing and
 an offline differential oracle, rootless QEMU `ext4` crash-state replay, and
 defense-in-depth hardening, on top of the Deflate completion correction.
-Published authenticated native companions remain Alpha.20 until Alpha.21
-artifacts exist. It remains a
+Published authenticated native companions are Alpha.21. It remains a
 GitHub-only prerelease. The Alpha.13 package measurements below are historical reproducibility
 evidence, and the adopter contract now records the current source separately.
 Neither GitHub-only release is a retroactive crates.io publication candidate.

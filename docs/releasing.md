@@ -152,7 +152,7 @@ The final operator record includes the release URL and ID, tag commit, CI run ID
 
 ## Publish the source crate for the pilot
 
-> Status as of 2026-12-23: Alpha.21 is planned as GitHub-only; no registry pilot release is assigned or published. Alpha.20 remains the published native prerelease until Alpha.21 artifacts exist. Alpha.13 is a verified technical baseline, not the upload candidate. Its immutable packaged README says it is GitHub-only, so it must not be retroactively published to crates.io. The GitHub release workflow and `publish_release.ps1` do not publish source crates.
+> Status as of 2026-12-23: Alpha.21 is published as a GitHub-only immutable prerelease (`v0.1.0-alpha.21`, commit `603239ebc91e18abb96d753f6ab08c2e6550eeba`); no registry pilot release is assigned or published. Alpha.13 is a verified technical baseline, not the upload candidate. Its immutable packaged README says it is GitHub-only, so it must not be retroactively published to crates.io. The GitHub release workflow and `publish_release.ps1` do not publish source crates.
 
 Define the exact technical consumer scope before assigning a new prerelease; adopter recruitment is optional. The candidate must update its workspace version, lockfile, copied handoff pin, changelog, release notes, release workflow constants, and current source pins in the [adopter contract](adopter-pilot.md) together without rewriting historical baseline digests. Its tagged README must accurately describe both the crates.io source distribution and matching authenticated native release. Required CI and the ordinary GitHub release process must pass before source upload. Existing authorization can drive these steps without another human approval checkpoint.
 
