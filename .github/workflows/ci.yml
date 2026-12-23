@@ -212,6 +212,13 @@ jobs:
           tests/corpus/wheels/report-v5.json
           docs/wheel-compatibility-v5.md
 
+      - name: Verify TAR compatibility pilot v1
+        run: >-
+          cargo run --locked -p sealr-tar-inventory-v1 --bin tar_inventory_v1 -- verify
+          tests/corpus/tar/manifest-v1.json
+          tests/corpus/tar/report-v1.json
+          docs/tar-compatibility-pilot.md
+
       - name: Verify Unicode and streaming wheel producer evidence
         run: >-
           cargo run --locked -p sealr-wheel-lab --bin wheel_producers -- verify

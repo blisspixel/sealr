@@ -12,6 +12,7 @@ members = [
     "tools/wheel-lab",
     "tools/wheel-inventory-v4",
     "tools/attest",
+    "tools/tar-inventory-v1",
     "tools/wheel-inventory-v5",
 ]
 
