@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 clap.workspace = true
-sealr = { version = "=0.1.0-alpha.20", path = "../../crates/sealr" }
+sealr = { version = "=0.1.0-alpha.21", path = "../../crates/sealr" }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

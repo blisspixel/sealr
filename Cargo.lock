@@ -548,7 +548,7 @@ dependencies = [
 
 [[package]]
 name = "sealr"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "bzip2",
  "cap-fs-ext",
@@ -575,7 +575,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-attest"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "sealr-identity-verifier",
  "serde",
@@ -585,7 +585,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-cli"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "clap",
  "libc",
@@ -596,7 +596,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-identity-verifier"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "serde",
  "serde_json",
@@ -605,7 +605,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-materialization-lifecycle"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "getrandom",
  "sealr",
@@ -614,7 +614,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-phase-trace"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "sealr",
  "sha2",
@@ -623,7 +623,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-power-loss-replay"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "clap",
  "sealr",
@@ -635,7 +635,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-release-license-closure"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "clap",
  "sealr",
@@ -647,7 +647,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-tar-inventory-v1"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "flate2",
  "sealr",
@@ -658,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-wheel-inventory-v4"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "sealr",
  "serde",
@@ -668,7 +668,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-wheel-inventory-v5"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "sealr",
  "serde",
@@ -678,7 +678,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-wheel-lab"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "sealr",
  "serde",
@@ -690,7 +690,7 @@ dependencies = [
 
 [[package]]
 name = "sealr-worker-bootstrap-lab"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "crc32fast",
  "getrandom",
@@ -705,11 +705,11 @@ dependencies = [
 
 [[package]]
 name = "sealr-worker-protocol"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 
 [[package]]
 name = "sealr-zip32-differential-oracle"
-version = "0.1.0-alpha.20"
+version = "0.1.0-alpha.21"
 dependencies = [
  "sealr",
  "serde",

@@ -15,7 +15,7 @@ doc = false
 
 [dependencies]
 clap.workspace = true
-sealr = { version = "0.1.0-alpha.20", path = "../sealr" }
+sealr = { version = "0.1.0-alpha.21", path = "../sealr" }
 serde.workspace = true
 serde_json.workspace = true
 

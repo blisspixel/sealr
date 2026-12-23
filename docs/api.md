@@ -244,7 +244,7 @@ The current receipt is versioned unsigned JSON (`signed: false`). The repository
     "content": { "sealrTreeV1": "..." }
   },
   "view_digest": { "sha256": "..." },
-  "tool": { "name": "sealr", "version": "0.1.0-alpha.20" },
+  "tool": { "name": "sealr", "version": "0.1.0-alpha.21" },
   "environment": { "os": "windows", "arch": "x86_64", "kernel_jail": "unavailable" },
   "materialization": {
     "schema": "sealr.materialization.v2",

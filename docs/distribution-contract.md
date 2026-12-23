@@ -5,12 +5,14 @@ releases, and workflow identities are retired. Historical measurements below
 retain their original digests but are not live acquisition promises. See
 [distribution history](distribution-history.md).
 
-Current source evaluation uses Alpha.20, including abandoned-stage ownership
-and recovery, explicit policy v12 directory sync, the publication-crash
-contract, bounded compressed TAR decode caps, streaming XZ and 7z integrity
-checks, twelve bounded Kani harnesses, and verified on-demand `sealr update`,
-on top of the Deflate completion correction. Published authenticated native
-companions are Alpha.20. It remains a
+Current source evaluation uses Alpha.21, including six opt-in TAR v2
+compatibility profiles, a 1,500-artifact TAR compatibility pilot, opt-in
+`sealr.policy.v13` archive ratio budgets paired with a thirteenth Kani proof,
+64 KiB touched-chunk Merkle binding with bounded batch reads, ZIP32 fuzzing and
+an offline differential oracle, rootless QEMU `ext4` crash-state replay, and
+defense-in-depth hardening, on top of the Deflate completion correction.
+Published authenticated native companions remain Alpha.20 until Alpha.21
+artifacts exist. It remains a
 GitHub-only prerelease. The Alpha.13 package measurements below are historical reproducibility
 evidence, and the adopter contract now records the current source separately.
 Neither GitHub-only release is a retroactive crates.io publication candidate.

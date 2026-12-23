@@ -18,9 +18,9 @@ if ($LASTEXITCODE -ne 0) {
 $Repository = 'blisspixel/sealr'
 $ReleaseAuthor = 'blisspixel'
 $DefaultBranch = 'main'
-$Version = '0.1.0-alpha.20'
+$Version = '0.1.0-alpha.21'
 $ReleaseTag = "v$Version"
-$ReleaseTitle = "sealr ${Version}: lifecycle contracts, verified updates, and bounded proofs"
+$ReleaseTitle = "sealr ${Version}: TAR v2 profiles, batch chunk reads, power-loss replay, and hardening"
 $CiWorkflow = '.github/workflows/ci.yml'
 $ReleaseWorkflow = '.github/workflows/release.yml'
 $GithubActionsAppId = 15368
