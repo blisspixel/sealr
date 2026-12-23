@@ -43,7 +43,9 @@ impl DurabilitySelection {
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, ValueEnum)]
 pub enum ScenarioKind {
+    #[value(name = "deep-32")]
     Deep32,
+    #[value(name = "single-file")]
     SingleFile,
 }
 

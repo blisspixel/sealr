@@ -336,3 +336,33 @@ fn record_state(
     });
     Ok(())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cli_accepts_every_guest_and_script_value() {
+        for durability in ["flush-only", "member-sync", "directory-sync"] {
+            for scenario in ["deep-32", "single-file"] {
+                let parsed = Cli::try_parse_from([
+                    "sealr-power-loss-replay",
+                    "guest-run",
+                    "--mount",
+                    "/mnt",
+                    "--dest-name",
+                    "published",
+                    "--durability",
+                    durability,
+                    "--scenario",
+                    scenario,
+                ]);
+                assert!(
+                    parsed.is_ok(),
+                    "failed to parse durability={durability} scenario={scenario}: {:?}",
+                    parsed.err()
+                );
+            }
+        }
+    }
+}
