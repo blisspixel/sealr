@@ -15,6 +15,7 @@ members = [
     "tools/tar-inventory-v1",
     "tools/wheel-inventory-v5",
     "tools/zip32-differential-oracle",
+    "tools/power-loss-replay",
 ]
 
 [workspace.package]

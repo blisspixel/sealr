@@ -1,0 +1,56 @@
+name: Power-loss block-log replay (ext4)
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 5 * * 0'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: power-loss-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: 1.100.1
+
+jobs:
+  ext4-blklogwrites:
+    name: Block-level crash-state replay (ext4)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install guest and filesystem tooling
+        run: |
+          sudo apt-get update
+          sudo apt-get install --yes --no-install-recommends \
+            busybox-static cpio e2fsprogs qemu-system-x86 xz-utils zstd
+
+      - name: Install pinned Rust
+        run: |
+          rustup toolchain install "${{ env.RUST_VERSION }}" --profile minimal
+          rustup default "${{ env.RUST_VERSION }}"
+
+      - name: Prepare readable guest kernel image
+        run: |
+          kver="$(uname -r)"
+          vmlinuz="/boot/vmlinuz-${kver}"
+          if [[ ! -r "${vmlinuz}" ]]; then
+            sudo install -m 0644 "${vmlinuz}" "${RUNNER_TEMP}/vmlinuz-${kver}"
+            echo "SEALR_POWER_LOSS_KERNEL=${RUNNER_TEMP}/vmlinuz-${kver}" >>"${GITHUB_ENV}"
+          else
+            echo "SEALR_POWER_LOSS_KERNEL=${vmlinuz}" >>"${GITHUB_ENV}"
+          fi
+
+      - name: Run QEMU blklogwrites crash-state replay suite
+        shell: bash
+        run: bash scripts/verify_power_loss_replay.sh

@@ -5,7 +5,9 @@ Contract: `sealr.publication-crash.v1`.
 This document specifies what a later process observes when the materializing
 process dies at the no-replace rename. The tests are process death on a machine
 that keeps running. The kernel page cache remains, so another process can read
-writes that have reached the kernel. This is not a power-loss test. It does not
+writes that have reached the kernel. This is not a power-loss test; block-level
+crash-state replay fault evidence lives separately in
+[power-loss replay](power-loss-replay.md) (`sealr.power-loss-replay.v1`). This contract does not
 add a policy field, a receipt durability string, a worker byte, or a CLI flag.
 `FlushOnly`, `MemberSync`, and `DirectorySync` keep their existing meanings.
 
