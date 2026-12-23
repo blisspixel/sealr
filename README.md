@@ -64,9 +64,8 @@ Captures are rendered from verified CLI outputs for this source tree (`0.1.0-alp
 ### Native CLI
 
 Download the published Linux, macOS, or Windows archive from
-[`v0.1.0-alpha.20`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.20)
+[`v0.1.0-alpha.21`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.21)
 and run [release verification](docs/release-verification.md) (`SHA256SUMS` and GitHub build provenance) before running either executable.
-This source tree is `v0.1.0-alpha.21` and does not yet have native release artifacts.
 
 ```sh
 # Inspect without writing. Terminals show a one-line summary; pipes or --json emit full JSON.
@@ -159,7 +158,7 @@ Every container and codec profile must be selected explicitly. Sealr never sniff
 
 ## Current status and explicit non-claims
 
-Source targets **`v0.1.0-alpha.21`** (`Rust 1.100`). Published native archives remain [`v0.1.0-alpha.20`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.20) until Alpha.21 artifacts are published. See the [Alpha.21 release notes](docs/releases/v0.1.0-alpha.21.md), [release verification](docs/release-verification.md), and [distribution history](docs/distribution-history.md) (Alpha.1 through Alpha.16 remote releases/tags are retired).
+Source targets **`v0.1.0-alpha.21`** (`Rust 1.100`). Published native archives are [`v0.1.0-alpha.21`](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.21). See the [Alpha.21 release notes](docs/releases/v0.1.0-alpha.21.md), [release verification](docs/release-verification.md), and [distribution history](docs/distribution-history.md) (Alpha.1 through Alpha.16 remote releases/tags are retired).
 
 This GitHub-only prerelease does not publish a crate to crates.io.
 

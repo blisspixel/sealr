@@ -5,8 +5,8 @@ Nick Seal (`blisspixel`). Alpha.1 through Alpha.16 tags, releases, workflow runs
 and their old repository identities are retired from the active distribution.
 Old immutable tag names are not reused. Use the
 [release verification](release-verification.md) instructions for the published
-Alpha.20 archives (`v0.1.0-alpha.20`, commit `47cb66a899cce692f2c361df98a68aab896ce6ec`).
-Alpha.17 and Alpha.19 remain earlier published immutable prereleases in this
+Alpha.21 archives (`v0.1.0-alpha.21`, commit `603239ebc91e18abb96d753f6ab08c2e6550eeba`).
+Alpha.17, Alpha.19, and Alpha.20 remain earlier published immutable prereleases in this
 history; Alpha.18 remains an unpublished draft.
 
 Versioned release-note files, measured reports, source and artifact digests, and
@@ -19,9 +19,7 @@ changing a label, and an old signature does not authenticate a new repository.
 The new source-only tag `source-baseline-20260913` identifies parentless commit
 `157d47168ea7bdab1a5d0a1a7c2c8ec896d195d1` for public API comparison. This retained
 source tree declares package version `0.1.0-alpha.16`; it is a baseline snapshot,
-not a restored Alpha.16 release or a native artifact. Current source is
-Alpha.21; the published native distribution remains Alpha.20 until Alpha.21
-artifacts exist.
+not a restored Alpha.16 release or a native artifact. Current source and the published native distribution are Alpha.21.
 
 All six active assurance qualification histories restart at zero for the new
 repository. No retired run counts toward the unchanged ten-distinct-commit

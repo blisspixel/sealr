@@ -2,7 +2,7 @@
 
 Updated 2026-12-23.
 
-This page records preview contents through the Alpha.21 source tree. Alpha.1 through Alpha.16 remote releases and tags are retired; their notes remain historical snapshots. Published native artifacts remain Alpha.20 until Alpha.21 is released. See [distribution history](distribution-history.md). The [changelog](../CHANGELOG.md) is the compact file-level history.
+This page records preview contents through the Alpha.21 source tree. Alpha.1 through Alpha.16 remote releases and tags are retired; their notes remain historical snapshots. Published native artifacts are Alpha.21. See [distribution history](distribution-history.md). The [changelog](../CHANGELOG.md) is the compact file-level history.
 
 All previews remain non-production releases. A completed milestone means its bounded repository gate shipped, not that the whole security boundary became stable.
 
