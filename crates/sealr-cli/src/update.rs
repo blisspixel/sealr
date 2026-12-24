@@ -2863,6 +2863,60 @@ mod tests {
     }
 
     #[test]
+    fn host_without_a_published_archive_is_refused_unchanged() {
+        let temp = temp_test_dir("no-archive");
+        let target = test_target();
+        let bundle = temp.path().join("bundle");
+        seed_native_bundle(&bundle, target, "v19");
+
+        let v20 = SemVer::parse("0.1.0-alpha.20").unwrap();
+        let archive_name = target.archive_name(&v20);
+        let archive = build_release_archive(target, &v20, "v20");
+        let sums = format!("{}  {archive_name}\n", hex_sha256(&archive)).into_bytes();
+        let backend = MockBackend::new(
+            vec![make_release(
+                "v0.1.0-alpha.20",
+                false,
+                true,
+                true,
+                &archive_name,
+                &archive,
+                &sums,
+            )],
+            BTreeMap::new(),
+            Ok(()),
+        );
+        let ctx = UpdateContext {
+            current_version: SemVer::parse("0.1.0-alpha.19").unwrap(),
+            target: None,
+            layout: InstallLayout::NativeBundle {
+                root: bundle.clone(),
+            },
+            temp_parent: temp.path().to_path_buf(),
+        };
+        let mut prompter = FixedPrompter(ConfirmDecision::Declined, 0);
+        let exec = execute_update(
+            &default_args(false, true, true),
+            &ctx,
+            &backend,
+            &mut prompter,
+            false,
+        );
+        assert_eq!(exec.exit_code, 1);
+        assert_eq!(exec.result.status, "refused");
+        assert!(
+            exec.result
+                .detail
+                .contains("no official native release archive")
+        );
+        assert_eq!(backend.download_calls.load(AtomicOrdering::Relaxed), 0);
+        assert_eq!(
+            fs::read_to_string(bundle.join(target.cli_binary_name())).unwrap(),
+            "sentinel-cli-v19"
+        );
+    }
+
+    #[test]
     fn non_immutable_and_draft_only_releases_are_refused() {
         let temp = temp_test_dir("non-immutable");
         let target = test_target();

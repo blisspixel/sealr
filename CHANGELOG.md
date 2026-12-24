@@ -6,6 +6,10 @@ The project is in initial development. Compatibility may change between preview 
 
 ## [Unreleased]
 
+### Fixed
+
+- Made the workspace tests build and pass on hosts without a published archive, such as `aarch64-unknown-linux-gnu`. Supported targets and runtime behavior are unchanged.
+
 ## [0.1.0-alpha.21] - 2026-12-23
 
 ### Added
