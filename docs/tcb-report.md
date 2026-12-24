@@ -14,7 +14,7 @@ pwsh -NoProfile -File scripts/generate_tcb_report.ps1
 
 | Measurement | Value |
 |---|---|
-| Runtime Rust lines (crates/sealr/src) | 52095 |
+| Runtime Rust lines (crates/sealr/src) | 52107 |
 | In-crate test lines | 22111 |
 | `unsafe` uses in runtime code | 57 |
 | `unsafe` uses in test code | 13 |
@@ -111,7 +111,7 @@ Every `mod` declaration carrying a `cfg` gate, verbatim:
 | `crates/sealr/src/sevenz.rs` | 1219 | 550 | 0 | 10 |
 | `crates/sealr/src/snapshot.rs` | 1597 | 739 | 0 | 10 |
 | `crates/sealr/src/stage_witness.rs` | 221 | 151 | 0 | 0 |
-| `crates/sealr/src/supervised.rs` | 717 | 0 | 0 | 9 |
+| `crates/sealr/src/supervised.rs` | 729 | 0 | 0 | 9 |
 | `crates/sealr/src/supervised/linux.rs` | 1930 | 0 | 4 | 4 |
 | `crates/sealr/src/supervised/linux/materialize.rs` | 324 | 0 | 0 | 0 |
 | `crates/sealr/src/tar.rs` | 727 | 439 | 0 | 7 |
