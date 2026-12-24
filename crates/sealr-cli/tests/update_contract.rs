@@ -1,3 +1,11 @@
+//! Updates on hosts with a published archive. The unit tests in `update.rs`
+//! cover the refusal on every other host.
+#![cfg(any(
+    all(target_os = "linux", target_arch = "x86_64", target_env = "gnu"),
+    all(target_os = "macos", target_arch = "aarch64"),
+    all(target_os = "windows", target_arch = "x86_64", target_env = "msvc"),
+))]
+
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};

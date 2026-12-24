@@ -625,6 +625,18 @@ mod manifest_tests {
         .into_bytes()
     }
 
+    // The packaged helper is x86_64 only. Every other host refuses it.
+    #[cfg(not(target_arch = "x86_64"))]
+    #[test]
+    fn packaged_manifest_refuses_an_x86_64_helper_on_other_hosts() {
+        let path = Path::new("/opt/sealr/libexec/sealr/sealr-worker.manifest");
+        let error = parse_worker_manifest(path, &manifest(""))
+            .expect_err("an x86_64 helper must not be selected on another architecture");
+        assert_eq!(error.kind(), SupervisionErrorKind::HelperArtifact);
+        assert!(error.to_string().contains("supported x86_64 Linux helper"));
+    }
+
+    #[cfg(target_arch = "x86_64")]
     #[test]
     fn packaged_manifest_selects_only_its_fixed_sibling() {
         let path = Path::new("/opt/sealr/libexec/sealr/sealr-worker.manifest");
