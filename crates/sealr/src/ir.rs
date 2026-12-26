@@ -218,18 +218,18 @@ pub enum TarGzipInterpretationProfile {
     /// portable POSIX ustar.
     #[default]
     UstarPortableV1,
-    /// Exactly one strict RFC 1952 member whose bounded output is portable
-    /// POSIX ustar v2 (`tar.ustar-portable.v2`).
-    UstarPortableV2,
     /// Exactly one strict RFC 1952 member whose bounded output is exact
     /// restricted POSIX PAX.
     PaxPortableV1,
-    /// Exactly one strict RFC 1952 member whose bounded output is portable
-    /// POSIX PAX v2 (`tar.pax-portable.v2`).
-    PaxPortableV2,
     /// Exactly one strict RFC 1952 member whose bounded output is exact
     /// restricted old-GNU long-name TAR.
     GnuLongNamePortableV1,
+    /// Exactly one strict RFC 1952 member whose bounded output is portable
+    /// POSIX ustar v2 (`tar.ustar-portable.v2`).
+    UstarPortableV2,
+    /// Exactly one strict RFC 1952 member whose bounded output is portable
+    /// POSIX PAX v2 (`tar.pax-portable.v2`).
+    PaxPortableV2,
     /// Exactly one strict RFC 1952 member whose bounded output is old-GNU
     /// long-name v2 (`tar.gnu-longname-portable.v2`).
     GnuLongNamePortableV2,
