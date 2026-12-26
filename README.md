@@ -85,6 +85,44 @@ and run [release verification](docs/release-verification.md) (`SHA256SUMS` and G
 
 Exit codes: `0` admitted and verified (and published if `--dest` was requested), `2` archive or path rejected, `3` admitted archive whose destination effect failed, `1` operational error.
 
+#### Can I reuse a receipt when a file changes?
+
+Try this offline with the verified alpha.21 tools on your PATH in a fresh
+directory. Create two small ZIPs with the same member name and size using
+Python 3. Neither inspection extracts or runs the member.
+
+```python
+from zipfile import ZipFile, ZipInfo
+
+for name, data in [("a.zip", b"one"), ("b.zip", b"two")]:
+    with ZipFile(name, "x") as archive:
+        archive.writestr(ZipInfo("note.txt"), data)
+```
+
+```sh
+sealr inspect a.zip --format zip --canonical --view a.view --receipt a.receipt
+sealr inspect b.zip --format zip --canonical --view b.view --receipt b.receipt
+sealr-identity-verifier evidence --view a.view --receipt a.receipt --source a.zip
+sealr-identity-verifier evidence --view b.view --receipt b.receipt --source b.zip
+
+# Deliberate mismatch. Expect verifier exit 1 for a different source digest.
+sealr-identity-verifier evidence --view a.view --receipt a.receipt --source b.zip
+```
+
+Both inspections exit 0. In each `sealr.receipt.v3` receipt, check
+`policy.id` (`sealr:policy/default/v1`), the policy digest against your
+expected policy, and `identities.interpretation.id`
+(`sealr.profile.zip.strict-ascii.v1`). Both say `verdict: allowed`,
+`verification.status: complete` and `wrote: false`. Compare
+`source.sha256` and `identities.content.sealrTreeV1`. Both values change.
+
+Before relying on evidence from another process, check the matching
+`sealr.view.v2`, receipt and original bytes together. The verifier checks
+the source digest and recomputes the content root from the view. The layout
+root remains a producer claim. Receipts are unsigned. A mismatch leaves the
+new input unverified by that evidence. Inspect it separately. Even an allowed
+archive can contain harmful files.
+
 ### Build from source
 
 The repository pins `Rust 1.100.1` (`rust-version = "1.100"` in `Cargo.toml`):
