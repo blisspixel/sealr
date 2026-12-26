@@ -316,7 +316,6 @@ impl RetentionBuild {
 pub enum MemberReadErrorKind {
     NotFound,
     NotFile,
-    DuplicatePath,
     LimitExceeded,
     PlatformLimit,
     AllocationFailed,
@@ -325,6 +324,7 @@ pub enum MemberReadErrorKind {
     IsolationUnavailable,
     WorkerFailed,
     TimedOut,
+    DuplicatePath,
 }
 
 /// Failure returned by [`VerifiedArchive::read_member`].
