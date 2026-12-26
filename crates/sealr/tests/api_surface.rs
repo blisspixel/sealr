@@ -203,3 +203,19 @@ fn member_read_categories_preserve_the_source_baseline() {
         assert_eq!(kind as usize, expected, "{kind:?}");
     }
 }
+
+#[test]
+fn gzip_profiles_preserve_the_source_baseline() {
+    use sealr::TarGzipInterpretationProfile::*;
+    let profiles = [
+        UstarPortableV1,
+        PaxPortableV1,
+        GnuLongNamePortableV1,
+        UstarPortableV2,
+        PaxPortableV2,
+        GnuLongNamePortableV2,
+    ];
+    for (expected, profile) in profiles.into_iter().enumerate() {
+        assert_eq!(profile as usize, expected, "{profile:?}");
+    }
+}
