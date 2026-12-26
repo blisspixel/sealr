@@ -182,3 +182,24 @@ fn the_frozen_request_shape_is_literally_constructible() {
     );
     assert!(request.dest.is_none());
 }
+
+#[test]
+fn member_read_categories_preserve_the_source_baseline() {
+    use MemberReadErrorKind::*;
+    let categories = [
+        NotFound,
+        NotFile,
+        LimitExceeded,
+        PlatformLimit,
+        AllocationFailed,
+        SourceIo,
+        IntegrityMismatch,
+        IsolationUnavailable,
+        WorkerFailed,
+        TimedOut,
+        DuplicatePath,
+    ];
+    for (expected, kind) in categories.into_iter().enumerate() {
+        assert_eq!(kind as usize, expected, "{kind:?}");
+    }
+}
