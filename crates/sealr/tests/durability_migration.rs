@@ -132,7 +132,7 @@ mod materialization {
     use std::fs;
     use std::io::{Cursor, Write};
     use std::path::PathBuf;
-    use std::time::{SystemTime, UNIX_EPOCH};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use zip::write::SimpleFileOptions;
     use zip::{CompressionMethod, ZipWriter};
 
@@ -140,16 +140,25 @@ mod materialization {
 
     impl TempRoot {
         fn new() -> Self {
-            let nonce = SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos();
-            let path = std::env::temp_dir().join(format!(
-                "sealr-durability-migration-{}-{nonce}",
-                std::process::id()
-            ));
-            fs::create_dir(&path).unwrap();
-            Self(path)
+            // Parallel tests can observe the same clock tick on Windows.
+            static NEXT: AtomicUsize = AtomicUsize::new(0);
+            Self::reserve(std::env::temp_dir(), &NEXT)
+        }
+
+        fn reserve(parent: PathBuf, next: &AtomicUsize) -> Self {
+            for _ in 0..128 {
+                let id = next.fetch_add(1, Ordering::Relaxed);
+                let path = parent.join(format!(
+                    "sealr-durability-migration-{}-{id}",
+                    std::process::id()
+                ));
+                match fs::create_dir(&path) {
+                    Ok(()) => return Self(path),
+                    Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+                    Err(e) => panic!("cannot create {}: {e}", path.display()),
+                }
+            }
+            panic!("no free durability test directory in {}", parent.display())
         }
     }
 
@@ -157,6 +166,18 @@ mod materialization {
         fn drop(&mut self) {
             let _ = fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn colliding_roots_never_share_or_remove_an_existing_directory() {
+        let parent = TempRoot::new();
+        let first = TempRoot::reserve(parent.0.clone(), &AtomicUsize::new(0));
+        let marker = first.0.join("owner");
+        fs::write(&marker, b"first").unwrap();
+        let second = TempRoot::reserve(parent.0.clone(), &AtomicUsize::new(0));
+        assert_ne!(first.0, second.0);
+        drop(second);
+        assert_eq!(fs::read(marker).unwrap(), b"first");
     }
 
     fn archive() -> Vec<u8> {
