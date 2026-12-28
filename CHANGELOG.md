@@ -6,9 +6,16 @@ The project is in initial development. Compatibility may change between preview 
 
 ## [Unreleased]
 
+### Added
+
+- Added an offline README walkthrough demonstrating how to detect a changed ZIP archive and verify canonical evidence with `sealr-identity-verifier` (#78).
+
 ### Fixed
 
-- Made the workspace tests build and pass on hosts without a published archive, such as `aarch64-unknown-linux-gnu`. Supported targets and runtime behavior are unchanged.
+- Made the workspace tests build and pass on hosts without a published archive, such as `aarch64-unknown-linux-gnu`. Supported targets and runtime behavior are unchanged (#72).
+- Restored the public baseline `MemberReadErrorKind` enum discriminants and added API surface guards (#74).
+- Restored the public baseline gzip TAR profile ordering in `ir.rs` and added API surface guards (#75).
+- Reserved distinct temporary roots for parallel durability migration tests (#79).
 
 ## [0.1.0-alpha.21] - 2026-12-23
 
