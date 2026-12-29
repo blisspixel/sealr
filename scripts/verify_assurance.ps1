@@ -61,7 +61,14 @@ Assert-True -Condition ($manifest.tools.kani -eq '0.67.0') -Message 'Kani versio
 Assert-True -Condition ($manifest.tools.cargo_mutants -eq '27.1.0') -Message 'cargo-mutants version drifted'
 Assert-True -Condition ($manifest.tools.cargo_llvm_cov -eq '0.9.0') -Message 'cargo-llvm-cov version drifted'
 Assert-True -Condition ($manifest.tools.cargo_semver_checks -eq '0.51.0') -Message 'cargo-semver-checks version drifted'
-Assert-True -Condition ($manifest.tools.rust -eq '1.101.0') -Message 'assurance Rust version drifted'
+$toolchainPath = Join-Path $RepositoryRoot 'rust-toolchain.toml'
+Assert-True -Condition (Test-Path -LiteralPath $toolchainPath -PathType Leaf) -Message 'rust-toolchain.toml is missing'
+$toolchainChannel = [regex]::Match(
+    (Get-Content -LiteralPath $toolchainPath -Raw),
+    '(?m)^channel = "(?<value>[^"]+)"\r?$'
+).Groups['value'].Value
+Assert-True -Condition (-not [string]::IsNullOrWhiteSpace($toolchainChannel)) -Message 'rust-toolchain.toml is missing a channel value'
+Assert-True -Condition ($manifest.tools.rust -eq $toolchainChannel) -Message 'assurance Rust version drifted from rust-toolchain.toml'
 Assert-True -Condition ($manifest.semver_tool_archive_sha256 -eq 'cacadafaa5cd27ae6d05a74a103266917ebab4c5e43c898360e177d4fbf06a65') -Message 'cargo-semver-checks archive digest drifted'
 Assert-True -Condition ($manifest.semver_baseline_tag -eq 'source-baseline-20260913') -Message 'semver baseline tag drifted'
 Assert-True -Condition ($manifest.semver_baseline_rev -eq '157d47168ea7bdab1a5d0a1a7c2c8ec896d195d1') -Message 'semver baseline revision drifted'
@@ -90,7 +97,9 @@ $workflowPath = Join-Path $RepositoryRoot ([string]$manifest.workflow)
 Assert-True -Condition (Test-Path -LiteralPath $workflowPath -PathType Leaf) -Message 'scheduled assurance workflow is missing'
 $workflow = Get-Content -LiteralPath $workflowPath -Raw
 Assert-TextContains -Text $workflow -Expected "    - cron: '$($manifest.schedule)'" -Context 'assurance workflow'
-Assert-TextContains -Text $workflow -Expected "  RUST_VERSION: $($manifest.tools.rust)" -Context 'assurance workflow'
+Assert-True -Condition (-not [regex]::IsMatch($workflow, '(?m)^[ \t]*RUST_VERSION:[ \t]*[0-9]')) `
+    -Message 'assurance workflow hard-codes RUST_VERSION instead of resolving rust-toolchain.toml'
+Assert-TextContains -Text $workflow -Expected 'bash scripts/ci_resolve_rust_version.sh' -Context 'assurance workflow'
 Assert-TextContains -Text $workflow -Expected "  KANI_VERSION: $($manifest.tools.kani)" -Context 'assurance workflow'
 Assert-TextContains -Text $workflow -Expected "  CARGO_MUTANTS_VERSION: $($manifest.tools.cargo_mutants)" -Context 'assurance workflow'
 Assert-TextContains -Text $workflow -Expected "  CARGO_LLVM_COV_VERSION: $($manifest.tools.cargo_llvm_cov)" -Context 'assurance workflow'

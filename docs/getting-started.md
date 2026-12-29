@@ -6,7 +6,7 @@ Sealr verifies one archive under an explicitly selected interpretation. After ad
 
 The repository pins Rust 1.101.0 in `rust-toolchain.toml`; rustup selects it automatically.
 
-The crate's current minimum supported Rust version is 1.100, declared through `rust-version`. CI selects exactly 1.101.0. Preview releases may raise this minimum only as a documented compatibility change; patch releases within a stable 1.x line will not.
+The crate's current minimum supported Rust version is 1.100, declared through `rust-version`. CI resolves the exact pin from `rust-toolchain.toml` (currently 1.101.0). Preview releases may raise this minimum only as a documented compatibility change; patch releases within a stable 1.x line will not.
 
 Download the published native preview archives, `SHA256SUMS`, and provenance from the [`v0.1.0-alpha.21` release](https://github.com/blisspixel/sealr/releases/tag/v0.1.0-alpha.21). Runnable checksum and provenance commands are in [release verification](https://github.com/blisspixel/sealr/blob/main/docs/release-verification.md). Every archive extracts the `sealr` CLI and independent `sealr-identity-verifier` companion.
 

@@ -19,7 +19,7 @@ The project is in initial development. Compatibility may change between preview 
 
 ### Changed
 
-- Updated the pinned Rust toolchain to 1.101.0 in `rust-toolchain.toml`, required CI and release workflows, assurance tooling, and current contributor docs. Workspace `rust-version` (MSRV) remains 1.100. Kani stays on Rust 1.93. Added a Dependabot `rust-toolchain` ecosystem entry.
+- Updated the pinned Rust toolchain to 1.101.0 in `rust-toolchain.toml`, assurance tooling, and current contributor docs. Workspace `rust-version` (MSRV) remains 1.100. Kani stays on Rust 1.93. Added a Dependabot `rust-toolchain` ecosystem entry. Required CI, release, assurance, resource-evidence, and power-loss workflows now resolve `RUST_VERSION` from `rust-toolchain.toml` through `scripts/ci_resolve_rust_version.sh`, with `scripts/verify_rust_toolchain_pin.ps1` rejecting hard-coded workflow pins.
 
 ## [0.1.0-alpha.21] - 2026-12-23
 
