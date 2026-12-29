@@ -7,8 +7,8 @@ Set-StrictMode -Version Latest
 $workspace = Split-Path -Parent $PSScriptRoot
 $expected = [ordered]@{
     'x86_64-unknown-linux-gnu' = [pscustomobject]@{
-        Components = 73
-        Notices = 14
+        Components = 85
+        Notices = 15
         Present = @(
             'linux-raw-sys 0.12.1',
             'rustix-linux-procfs 0.1.1',
@@ -31,8 +31,8 @@ $expected = [ordered]@{
         )
     }
     'aarch64-apple-darwin' = [pscustomobject]@{
-        Components = 68
-        Notices = 11
+        Components = 82
+        Notices = 12
         Present = @(
             'errno 0.3.14',
             'rustix 1.1.6',
@@ -44,8 +44,8 @@ $expected = [ordered]@{
         Absent = @('linux-raw-sys 0.12.1', 'windows-sys 0.61.2')
     }
     'x86_64-pc-windows-msvc' = [pscustomobject]@{
-        Components = 76
-        Notices = 10
+        Components = 89
+        Notices = 11
         Present = @(
             'windows-sys 0.61.2',
             'winx 0.36.4',
@@ -112,6 +112,8 @@ try {
 
         foreach ($requiredEntry in @(
                 'caseless 0.2.2',
+                'ed25519-compact 2.8.0',
+                'fips204 0.5.2',
                 'once_cell 1.21.4',
                 'pep440_rs 0.7.3',
                 'ruzstd 0.9.1',
