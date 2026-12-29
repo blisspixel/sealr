@@ -17,6 +17,10 @@ The project is in initial development. Compatibility may change between preview 
 - Restored the public baseline gzip TAR profile ordering in `ir.rs` and added API surface guards (#75).
 - Reserved distinct temporary roots for parallel durability migration tests (#79).
 
+### Changed
+
+- Updated the pinned Rust toolchain to 1.101.0 in `rust-toolchain.toml`, required CI and release workflows, assurance tooling, and current contributor docs. Workspace `rust-version` (MSRV) remains 1.100. Kani stays on Rust 1.93. Added a Dependabot `rust-toolchain` ecosystem entry.
+
 ## [0.1.0-alpha.21] - 2026-12-23
 
 ### Added

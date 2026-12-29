@@ -37,3 +37,12 @@ updates:
       fuzz-dependencies:
         patterns: ["*"]
     open-pull-requests-limit: 0
+
+  - package-ecosystem: rust-toolchain
+    directory: /
+    schedule:
+      interval: weekly
+      day: monday
+      time: "09:00"
+      timezone: America/Los_Angeles
+    open-pull-requests-limit: 0

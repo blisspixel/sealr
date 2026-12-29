@@ -15,7 +15,7 @@ concurrency:
 env:
   MACOSX_DEPLOYMENT_TARGET: "26.0"
   RELEASE_VERSION: 0.1.0-alpha.21
-  RUST_VERSION: 1.100.1
+  RUST_VERSION: 1.101.0
 
 jobs:
   validate:
