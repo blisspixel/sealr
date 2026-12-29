@@ -7,7 +7,7 @@ use std::process::ExitCode;
 
 use sealr_identity_verifier::{
     MAX_ATTESTATION_EVIDENCE_BYTES, MAX_EVIDENCE_BYTES, MAX_MANIFEST_BYTES,
-    MAX_RELEASE_MANIFEST_BYTES, MAX_TRUST_ROOTS_BYTES, OpenSslCliVerifier,
+    MAX_RELEASE_MANIFEST_BYTES, MAX_TRUST_ROOTS_BYTES, NativeCryptoVerifier, OpenSslCliVerifier,
     ReleaseVerificationProfile, SignatureVerifier, UnavailableCryptoBackend, UtcTimestamp,
     compute_archive_digests_path, parse_github_attestation_json, verify_canonical_evidence,
     verify_manifest_json, verify_release_manifest_json,
@@ -51,7 +51,7 @@ fn main() -> ExitCode {
 
 fn usage(program: &OsStr) -> String {
     format!(
-        "usage: {} <identity-conformance.json>\n       {} evidence --view <view.json> --receipt <receipt.json> [--source <archive>]\n       {} release-manifest --manifest <release-manifest.json> --archive <archive> --attestation <attestation.json> [--trust-roots <trust-roots.json>] [--profile legacy-attested|dual-anchor-hybrid|post-quantum-strict] [--backend unavailable|openssl] [--now <rfc3339-utc>] [--json]",
+        "usage: {} <identity-conformance.json>\n       {} evidence --view <view.json> --receipt <receipt.json> [--source <archive>]\n       {} release-manifest --manifest <release-manifest.json> --archive <archive> --attestation <attestation.json> [--trust-roots <trust-roots.json>] [--profile legacy-attested|dual-anchor-hybrid|post-quantum-strict] [--backend native|openssl|unavailable] [--now <rfc3339-utc>] [--json]",
         Path::new(program).display(),
         Path::new(program).display(),
         Path::new(program).display()
@@ -67,7 +67,7 @@ fn evidence_usage(program: &OsStr) -> String {
 
 fn release_manifest_usage(program: &OsStr) -> String {
     format!(
-        "usage: {} release-manifest --manifest <release-manifest.json> --archive <archive> --attestation <attestation.json> [--trust-roots <trust-roots.json>] [--profile legacy-attested|dual-anchor-hybrid|post-quantum-strict] [--backend unavailable|openssl] [--now <rfc3339-utc>] [--json]",
+        "usage: {} release-manifest --manifest <release-manifest.json> --archive <archive> --attestation <attestation.json> [--trust-roots <trust-roots.json>] [--profile legacy-attested|dual-anchor-hybrid|post-quantum-strict] [--backend native|openssl|unavailable] [--now <rfc3339-utc>] [--json]",
         Path::new(program).display()
     )
 }
@@ -259,17 +259,18 @@ fn run_release_manifest(program: &OsStr, arguments: &[OsString]) -> ExitCode {
 
     let backend_choice = match backend_raw {
         Some(raw) => match raw.to_str() {
-            Some("unavailable") => "unavailable",
+            Some("native") => "native",
             Some("openssl") => "openssl",
+            Some("unavailable") => "unavailable",
             _ => {
                 eprintln!(
-                    "release manifest rejected: unsupported backend {:?}; expected \"unavailable\" or \"openssl\"",
+                    "release manifest rejected: unsupported backend {:?}; expected \"native\", \"openssl\", or \"unavailable\"",
                     raw.to_string_lossy()
                 );
                 return ExitCode::FAILURE;
             }
         },
-        None => "unavailable",
+        None => "native",
     };
 
     let verification_time = match now_raw {
@@ -345,9 +346,11 @@ fn run_release_manifest(program: &OsStr, arguments: &[OsString]) -> ExitCode {
         }
     };
 
+    let native = NativeCryptoVerifier;
     let unavailable = UnavailableCryptoBackend;
     let openssl = OpenSslCliVerifier::new();
     let verifier: &dyn SignatureVerifier = match backend_choice {
+        "native" => &native,
         "openssl" => &openssl,
         _ => &unavailable,
     };

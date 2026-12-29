@@ -395,7 +395,7 @@ fn release_manifest_cli_fails_closed_without_native_backend_and_supports_legacy_
     )
     .expect("write attestation");
 
-    // Default dual-anchor-hybrid profile fails closed with default unavailable backend.
+    // Explicit unavailable backend fails closed on dual-anchor-hybrid.
     let hybrid = verifier(&[
         "release-manifest",
         "--manifest",
@@ -406,6 +406,8 @@ fn release_manifest_cli_fails_closed_without_native_backend_and_supports_legacy_
         path_text(&attestation_path),
         "--trust-roots",
         path_text(&roots_path),
+        "--backend",
+        "unavailable",
         "--now",
         "2026-12-29T00:00:00Z",
     ]);
@@ -415,7 +417,7 @@ fn release_manifest_cli_fails_closed_without_native_backend_and_supports_legacy_
     assert!(stderr.starts_with("release manifest rejected: "));
     assert!(stderr.contains("failing closed"));
 
-    // Post-quantum-strict also fails closed with default unavailable backend.
+    // Post-quantum-strict also fails closed with explicit unavailable backend.
     let pq = verifier(&[
         "release-manifest",
         "--manifest",
@@ -428,11 +430,30 @@ fn release_manifest_cli_fails_closed_without_native_backend_and_supports_legacy_
         path_text(&roots_path),
         "--profile",
         "post-quantum-strict",
+        "--backend",
+        "unavailable",
         "--now",
         "2026-12-29T00:00:00Z",
     ]);
     assert_exit(&pq, 1);
     assert!(pq.stdout.is_empty());
+
+    // Default native backend rejects bogus placeholder signature bytes cleanly.
+    let native_bogus = verifier(&[
+        "release-manifest",
+        "--manifest",
+        path_text(&manifest_path),
+        "--archive",
+        path_text(&archive_path),
+        "--attestation",
+        path_text(&attestation_path),
+        "--trust-roots",
+        path_text(&roots_path),
+        "--now",
+        "2026-12-29T00:00:00Z",
+    ]);
+    assert_exit(&native_bogus, 1);
+    assert!(native_bogus.stdout.is_empty());
 
     // Explicit legacy-attested succeeds and emits structured JSON receipt marking
     // independent_root_authenticated=false and fips_validation_claimed=false.
@@ -460,4 +481,274 @@ fn release_manifest_cli_fails_closed_without_native_backend_and_supports_legacy_
     assert_eq!(receipt["github_attestation_verified"], true);
     assert_eq!(receipt["independent_root_authenticated"], false);
     assert_eq!(receipt["fips_validation_claimed"], false);
+}
+
+#[test]
+fn release_manifest_cli_verifies_real_fips204_mldsa87_and_rejects_tampering() {
+    use ed25519_compact::{KeyPair, Seed};
+    use fips204::ml_dsa_87;
+    use fips204::traits::{KeyGen as _, SerDes as _, Signer as _};
+    use sealr_identity_verifier::{
+        EXPECTED_REPOSITORY, EXPECTED_SIGNER_WORKFLOW, GitHubAttestationEvidence,
+        RELEASE_MANIFEST_SCHEMA, ReleaseDigests, ReleaseManifest, ReleaseSignature,
+        TRUST_ROOTS_SCHEMA, TrustRootKey, TrustRootSet, canonical_signed_payload,
+        compute_archive_digests_bytes,
+    };
+
+    fn encode_hex(bytes: &[u8]) -> String {
+        let mut out = String::with_capacity(bytes.len() * 2);
+        for byte in bytes {
+            use std::fmt::Write as _;
+            write!(&mut out, "{byte:02x}").expect("hex write");
+        }
+        out
+    }
+
+    let temp = TemporaryDirectory::new();
+    let archive_path = temp
+        .path()
+        .join("sealr-0.1.0-alpha.21-x86_64-unknown-linux-gnu.tar.gz");
+    let archive_bytes = b"sealr real FIPS 204 ML-DSA-87 CLI contract test archive";
+    fs::write(&archive_path, archive_bytes).expect("write archive");
+    let digests = compute_archive_digests_bytes(archive_bytes);
+
+    let ed_kp = KeyPair::from_seed(Seed::new([0x51_u8; 32]));
+    let (pq_pk, pq_sk) = ml_dsa_87::KG::keygen_from_seed(&[0x62_u8; 32]);
+    let (wrong_pq_pk, _) = ml_dsa_87::KG::keygen_from_seed(&[0x73_u8; 32]);
+
+    let commit = "603239ebc91e18abb96d753f6ab08c2e6550eeba".to_owned();
+    let mut manifest = ReleaseManifest {
+        schema: RELEASE_MANIFEST_SCHEMA.to_owned(),
+        repository: EXPECTED_REPOSITORY.to_owned(),
+        version: "0.1.0-alpha.21".to_owned(),
+        tag: "v0.1.0-alpha.21".to_owned(),
+        source_commit: commit.clone(),
+        target: "x86_64-unknown-linux-gnu".to_owned(),
+        archive_name: "sealr-0.1.0-alpha.21-x86_64-unknown-linux-gnu.tar.gz".to_owned(),
+        archive_size: digests.size,
+        digests: ReleaseDigests {
+            sha256: digests.sha256,
+            sha384: digests.sha384.unwrap(),
+            sha512: digests.sha512.unwrap(),
+        },
+        issued_at: "2026-12-20T00:00:00Z".to_owned(),
+        expires_at: "2027-03-20T00:00:00Z".to_owned(),
+        manifest_epoch: 18,
+        attestation_required: true,
+        signatures: Vec::new(),
+    };
+
+    let payload = canonical_signed_payload(&manifest).expect("canonical payload");
+    let ed_sig = ed_kp.sk.sign(&payload, None);
+    let pq_sig = pq_sk
+        .try_sign_with_seed(&[0x84_u8; 32], &payload, &[])
+        .expect("real ML-DSA-87 sign");
+
+    manifest.signatures = vec![
+        ReleaseSignature {
+            key_id: "root-ed25519-cli-2026".to_owned(),
+            algorithm: "ed25519".to_owned(),
+            signature_hex: encode_hex(ed_sig.as_ref()),
+        },
+        ReleaseSignature {
+            key_id: "root-mldsa87-cli-2026".to_owned(),
+            algorithm: "ml-dsa-87".to_owned(),
+            signature_hex: encode_hex(&pq_sig),
+        },
+    ];
+
+    let roots = TrustRootSet {
+        schema: TRUST_ROOTS_SCHEMA.to_owned(),
+        repository: EXPECTED_REPOSITORY.to_owned(),
+        min_version: "0.1.0-alpha.21".to_owned(),
+        min_manifest_epoch: 10,
+        roots: vec![
+            TrustRootKey {
+                key_id: "root-ed25519-cli-2026".to_owned(),
+                algorithm: "ed25519".to_owned(),
+                public_key_hex: encode_hex(ed_kp.pk.as_ref()),
+                not_before: "2026-01-01T00:00:00Z".to_owned(),
+                not_after: "2028-01-01T00:00:00Z".to_owned(),
+            },
+            TrustRootKey {
+                key_id: "root-mldsa87-cli-2026".to_owned(),
+                algorithm: "ml-dsa-87".to_owned(),
+                public_key_hex: encode_hex(&pq_pk.into_bytes()),
+                not_before: "2026-01-01T00:00:00Z".to_owned(),
+                not_after: "2028-01-01T00:00:00Z".to_owned(),
+            },
+        ],
+        revoked_key_ids: Vec::new(),
+    };
+    let attestation = GitHubAttestationEvidence {
+        verified: true,
+        immutable_release_verified: true,
+        repository: EXPECTED_REPOSITORY.to_owned(),
+        signer_workflow: EXPECTED_SIGNER_WORKFLOW.to_owned(),
+        source_digest: commit.clone(),
+        source_ref: "refs/tags/v0.1.0-alpha.21".to_owned(),
+        signer_digest: commit,
+        deny_self_hosted_runners: true,
+    };
+
+    let manifest_path = temp.path().join("release-manifest.json");
+    let roots_path = temp.path().join("trust-roots.json");
+    let attestation_path = temp.path().join("attestation.json");
+    fs::write(&manifest_path, serde_json::to_vec(&manifest).unwrap()).unwrap();
+    fs::write(&roots_path, serde_json::to_vec(&roots).unwrap()).unwrap();
+    fs::write(&attestation_path, serde_json::to_vec(&attestation).unwrap()).unwrap();
+
+    // 1. Default native backend verifies real dual-anchor-hybrid (Ed25519 + ML-DSA-87).
+    let hybrid = verifier(&[
+        "release-manifest",
+        "--manifest",
+        path_text(&manifest_path),
+        "--archive",
+        path_text(&archive_path),
+        "--attestation",
+        path_text(&attestation_path),
+        "--trust-roots",
+        path_text(&roots_path),
+        "--now",
+        "2026-12-29T00:00:00Z",
+        "--json",
+    ]);
+    assert_exit(&hybrid, 0);
+    assert!(hybrid.stderr.is_empty());
+    let hybrid_receipt: Value = serde_json::from_slice(&hybrid.stdout).unwrap();
+    assert_eq!(hybrid_receipt["profile"], "dual-anchor-hybrid");
+    assert_eq!(hybrid_receipt["github_attestation_verified"], true);
+    assert_eq!(hybrid_receipt["independent_root_authenticated"], true);
+    assert_eq!(hybrid_receipt["crypto_backend"], "native-fips204-ed25519");
+    assert_eq!(hybrid_receipt["fips_validation_claimed"], false);
+    assert_eq!(
+        hybrid_receipt["verified_algorithms"],
+        serde_json::json!(["ed25519", "ml-dsa-87"])
+    );
+
+    // 2. Post-quantum-strict succeeds with real ML-DSA-87 signature.
+    let mut pq_only = manifest.clone();
+    pq_only.signatures.retain(|s| s.algorithm == "ml-dsa-87");
+    let pq_manifest_path = temp.path().join("pq-manifest.json");
+    fs::write(&pq_manifest_path, serde_json::to_vec(&pq_only).unwrap()).unwrap();
+    let pq_ok = verifier(&[
+        "release-manifest",
+        "--manifest",
+        path_text(&pq_manifest_path),
+        "--archive",
+        path_text(&archive_path),
+        "--attestation",
+        path_text(&attestation_path),
+        "--trust-roots",
+        path_text(&roots_path),
+        "--profile",
+        "post-quantum-strict",
+        "--now",
+        "2026-12-29T00:00:00Z",
+        "--json",
+    ]);
+    assert_exit(&pq_ok, 0);
+    let pq_receipt: Value = serde_json::from_slice(&pq_ok.stdout).unwrap();
+    assert_eq!(pq_receipt["independent_root_authenticated"], true);
+    assert_eq!(
+        pq_receipt["verified_algorithms"],
+        serde_json::json!(["ml-dsa-87"])
+    );
+
+    // 3. Single-bit flip in the 4,627-byte ML-DSA-87 signature fails closed.
+    let mut flipped = manifest.clone();
+    let mut bad_sig = pq_sig;
+    bad_sig[1024] ^= 0x01;
+    flipped.signatures[1].signature_hex = encode_hex(&bad_sig);
+    let flipped_path = temp.path().join("flipped-sig-manifest.json");
+    fs::write(&flipped_path, serde_json::to_vec(&flipped).unwrap()).unwrap();
+    let flipped_out = verifier(&[
+        "release-manifest",
+        "--manifest",
+        path_text(&flipped_path),
+        "--archive",
+        path_text(&archive_path),
+        "--attestation",
+        path_text(&attestation_path),
+        "--trust-roots",
+        path_text(&roots_path),
+        "--profile",
+        "post-quantum-strict",
+        "--now",
+        "2026-12-29T00:00:00Z",
+    ]);
+    assert_exit(&flipped_out, 1);
+
+    // 4. Wrong public key fails closed.
+    let mut wrong_roots = roots.clone();
+    wrong_roots.roots[1].public_key_hex = encode_hex(&wrong_pq_pk.into_bytes());
+    let wrong_roots_path = temp.path().join("wrong-roots.json");
+    fs::write(&wrong_roots_path, serde_json::to_vec(&wrong_roots).unwrap()).unwrap();
+    let wrong_out = verifier(&[
+        "release-manifest",
+        "--manifest",
+        path_text(&manifest_path),
+        "--archive",
+        path_text(&archive_path),
+        "--attestation",
+        path_text(&attestation_path),
+        "--trust-roots",
+        path_text(&wrong_roots_path),
+        "--now",
+        "2026-12-29T00:00:00Z",
+    ]);
+    assert_exit(&wrong_out, 1);
+
+    // 5. Revoked key fails closed.
+    let mut revoked_roots = roots.clone();
+    revoked_roots
+        .revoked_key_ids
+        .push("root-mldsa87-cli-2026".to_owned());
+    let revoked_path = temp.path().join("revoked-roots.json");
+    fs::write(&revoked_path, serde_json::to_vec(&revoked_roots).unwrap()).unwrap();
+    let revoked_out = verifier(&[
+        "release-manifest",
+        "--manifest",
+        path_text(&manifest_path),
+        "--archive",
+        path_text(&archive_path),
+        "--attestation",
+        path_text(&attestation_path),
+        "--trust-roots",
+        path_text(&revoked_path),
+        "--now",
+        "2026-12-29T00:00:00Z",
+    ]);
+    assert_exit(&revoked_out, 1);
+
+    // 6. RFC 10073 section 9.3 key reuse fails closed.
+    let mut reused_roots = roots;
+    reused_roots.roots.push(TrustRootKey {
+        key_id: "root-mldsa87-reused".to_owned(),
+        algorithm: "ml-dsa-87".to_owned(),
+        public_key_hex: reused_roots.roots[1].public_key_hex.clone(),
+        not_before: "2026-01-01T00:00:00Z".to_owned(),
+        not_after: "2028-01-01T00:00:00Z".to_owned(),
+    });
+    let reused_path = temp.path().join("reused-roots.json");
+    fs::write(&reused_path, serde_json::to_vec(&reused_roots).unwrap()).unwrap();
+    let reused_out = verifier(&[
+        "release-manifest",
+        "--manifest",
+        path_text(&manifest_path),
+        "--archive",
+        path_text(&archive_path),
+        "--attestation",
+        path_text(&attestation_path),
+        "--trust-roots",
+        path_text(&reused_path),
+        "--now",
+        "2026-12-29T00:00:00Z",
+    ]);
+    assert_exit(&reused_out, 1);
+    assert!(
+        String::from_utf8(reused_out.stderr)
+            .unwrap()
+            .contains("RFC 10073 section 9.3")
+    );
 }

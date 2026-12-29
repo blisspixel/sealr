@@ -127,17 +127,17 @@ The Alpha.21 release gate above (immutable GitHub release + `SHA256SUMS` + `gh a
 
 - **Release manifest (`sealr.release-manifest.v1`)**: JSON document (bounded at 256 KiB, duplicate keys and unknown fields rejected) canonically binding `schema`, `repository` (`blisspixel/sealr`), `version` (strict SemVer including prerelease ordering), `tag` (`v<version>`), `source_commit` (40 lowercase hex), `target` (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, or `x86_64-pc-windows-msvc`), `archive_name`, `archive_size`, algorithm-agile `digests` (`sha256`, `sha384`, `sha512`), `issued_at` / `expires_at` (RFC 3339 UTC), monotonic `manifest_epoch`, and `attestation_required: true`.
 - **Trust root set (`sealr.trust-roots.v1`)**: Independently provisioned offline root-key policy declaring `min_version` and `min_manifest_epoch` rollback floors, active root keys (`key_id`, `algorithm` in `ed25519` or `ml-dsa-87`, `public_key_hex` with exact 32-byte Ed25519 or FIPS 204 2,592-byte ML-DSA-87 length, `not_before`, `not_after`), and `revoked_key_ids`.
-- **Wire-size discipline**: Every signature entry enforces exact decoded byte lengths (`64` bytes for `ed25519`, `4,627` bytes for FIPS 204 `ml-dsa-87`) and rejects unknown algorithm suites, truncated/oversized signatures, key substitution, revoked keys, expired manifests or keys, version rollbacks, and manifest-epoch rollbacks.
+- **Wire-size and key-separation discipline**: Every signature entry enforces exact decoded byte lengths (`64` bytes for `ed25519`, `4,627` bytes for FIPS 204 `ml-dsa-87`) and rejects unknown algorithm suites, truncated/oversized signatures, duplicate signature bytes, key substitution, revoked keys, expired manifests or keys, version rollbacks, and manifest-epoch rollbacks. Following RFC 10073 section 9.3, trust-root sets reject duplicate raw public key bytes across key identifiers and reject shared 32-byte key material across Ed25519 and ML-DSA-87 slots, and `dual-anchor-hybrid` requires distinct classical and post-quantum keys.
 
-### Verification profiles and fail-closed backends
+### Verification profiles and cryptographic backends
 
 | Profile | Required digests | Required GitHub attestation | Required independent root signatures | `independent_root_authenticated` |
 |---|---|---|---|---|
 | `legacy-attested` | `SHA-256` (plus `SHA-384`/`SHA-512` if supplied) | Required (`immutable` + `gh attestation verify` evidence) | None | `false` |
-| `dual-anchor-hybrid` | `SHA-256` + `SHA-384` + `SHA-512` | Required | Valid `ed25519` AND valid FIPS 204 `ml-dsa-87` | `true` |
+| `dual-anchor-hybrid` | `SHA-256` + `SHA-384` + `SHA-512` | Required | Valid `ed25519` AND valid FIPS 204 `ml-dsa-87` (distinct keys) | `true` |
 | `post-quantum-strict` | `SHA-256` + `SHA-384` + `SHA-512` | Required | Valid FIPS 204 `ml-dsa-87` | `true` |
 
-`sealr-identity-verifier` keeps zero new mandatory dependencies and defaults to `UnavailableCryptoBackend`, which fails closed in `dual-anchor-hybrid` and `post-quantum-strict` rather than downgrading or fabricating a pass. An opt-in `OpenSslCliVerifier` (`--backend openssl`) probes host `openssl` 3.5+ and likewise fails closed if `openssl` is absent, older than 3.5.0, or rejects a signature.
+`sealr-identity-verifier release-manifest` defaults to `NativeCryptoVerifier` (`--backend native`), which performs offline pure-Rust FIPS 204 `ML-DSA-87` (`fips204`) and RFC 8032 `Ed25519` (`ed25519-compact`) signature verification with zero C/FFI or network calls inside `tools/identity-verifier` while leaving `crates/sealr/` and `crates/sealr-cli/` completely untouched. `OpenSslCliVerifier` (`--backend openssl`, probing host `openssl` 3.5+) and `UnavailableCryptoBackend` (`--backend unavailable`, always failing closed on signed profiles) remain available for interoperability and fail-closed testing.
 
 ```sh
 sealr-identity-verifier release-manifest \
@@ -146,7 +146,7 @@ sealr-identity-verifier release-manifest \
   --attestation github-attestation.json \
   --trust-roots trust-roots.json \
   --profile dual-anchor-hybrid \
-  --backend openssl \
+  --backend native \
   --json
 ```
 
