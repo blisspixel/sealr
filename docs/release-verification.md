@@ -118,3 +118,47 @@ The published Alpha.21 archives include `sealr-identity-verifier` or `sealr-iden
 ```
 
 Verifier exit `0` means the unsigned view and receipt are internally coherent and bound to the supplied source bytes. A coherent rejection receipt also verifies with exit `0`; inspect the evidence verdict separately. The companion is built and attested inside the same archive as the producer, so it cannot authenticate that archive or establish supply-chain independence. It does not execute codecs, reinterpret the source, reconstruct the live layout root, authenticate a signer, or turn the evidence into an attestation.
+
+## Opt-in independently anchored PQ release authenticity (#73)
+
+The Alpha.21 release gate above (immutable GitHub release + `SHA256SUMS` + `gh attestation verify`) remains the required baseline and is not weakened or bypassed. As an opt-in evaluation layer for CNSA 2.0 / FIPS 204 readiness, `sealr-identity-verifier` adds an offline release-manifest verifier (`release-manifest` subcommand and `sealr_identity_verifier::release_auth` library API) that separates independent root-key authenticity from GitHub-hosted provenance without changing archive semantics.
+
+### Schemas and algorithm agility
+
+- **Release manifest (`sealr.release-manifest.v1`)**: JSON document (bounded at 256 KiB, duplicate keys and unknown fields rejected) canonically binding `schema`, `repository` (`blisspixel/sealr`), `version` (strict SemVer including prerelease ordering), `tag` (`v<version>`), `source_commit` (40 lowercase hex), `target` (`x86_64-unknown-linux-gnu`, `aarch64-apple-darwin`, or `x86_64-pc-windows-msvc`), `archive_name`, `archive_size`, algorithm-agile `digests` (`sha256`, `sha384`, `sha512`), `issued_at` / `expires_at` (RFC 3339 UTC), monotonic `manifest_epoch`, and `attestation_required: true`.
+- **Trust root set (`sealr.trust-roots.v1`)**: Independently provisioned offline root-key policy declaring `min_version` and `min_manifest_epoch` rollback floors, active root keys (`key_id`, `algorithm` in `ed25519` or `ml-dsa-87`, `public_key_hex` with exact 32-byte Ed25519 or FIPS 204 2,592-byte ML-DSA-87 length, `not_before`, `not_after`), and `revoked_key_ids`.
+- **Wire-size discipline**: Every signature entry enforces exact decoded byte lengths (`64` bytes for `ed25519`, `4,627` bytes for FIPS 204 `ml-dsa-87`) and rejects unknown algorithm suites, truncated/oversized signatures, key substitution, revoked keys, expired manifests or keys, version rollbacks, and manifest-epoch rollbacks.
+
+### Verification profiles and fail-closed backends
+
+| Profile | Required digests | Required GitHub attestation | Required independent root signatures | `independent_root_authenticated` |
+|---|---|---|---|---|
+| `legacy-attested` | `SHA-256` (plus `SHA-384`/`SHA-512` if supplied) | Required (`immutable` + `gh attestation verify` evidence) | None | `false` |
+| `dual-anchor-hybrid` | `SHA-256` + `SHA-384` + `SHA-512` | Required | Valid `ed25519` AND valid FIPS 204 `ml-dsa-87` | `true` |
+| `post-quantum-strict` | `SHA-256` + `SHA-384` + `SHA-512` | Required | Valid FIPS 204 `ml-dsa-87` | `true` |
+
+`sealr-identity-verifier` keeps zero new mandatory dependencies and defaults to `UnavailableCryptoBackend`, which fails closed in `dual-anchor-hybrid` and `post-quantum-strict` rather than downgrading or fabricating a pass. An opt-in `OpenSslCliVerifier` (`--backend openssl`) probes host `openssl` 3.5+ and likewise fails closed if `openssl` is absent, older than 3.5.0, or rejects a signature.
+
+```sh
+sealr-identity-verifier release-manifest \
+  --manifest release-manifest.json \
+  --archive sealr-0.1.0-alpha.21-x86_64-unknown-linux-gnu.tar.gz \
+  --attestation github-attestation.json \
+  --trust-roots trust-roots.json \
+  --profile dual-anchor-hybrid \
+  --backend openssl \
+  --json
+```
+
+### Offline custody, rotation, and trust-boundary separation
+
+- **Offline custody**: Root keys for `sealr.trust-roots.v1` must be generated, stored, and used offline outside GitHub Actions, and provisioned to verifiers independently of the release archive being checked.
+- **Rotation and revocation**: Operators rotate keys by overlapping validity windows (`not_before` / `not_after`) across old and new `key_id` entries, advancing `min_version` / `min_manifest_epoch` to block rollback to older manifests, and listing retired or compromised identifiers in `revoked_key_ids` (which overrides presence in `roots`).
+- **Distinct trust domains**: `ReleaseVerificationReceipt` (`sealr.release-verification-receipt.v1`) explicitly separates `unsigned_local_evidence` (`false`), `github_attestation_verified`, and `independent_root_authenticated`, alongside `verified_digests`, `verified_algorithms`, and `fips_validation_claimed: false`. Unsigned local archive evidence (`sealr.receipt.v3` and `sealrTreeV1`) remains strictly local integrity evidence and is never upgraded into a release signature or build attestation.
+- **Downstream reuse**: Downstream harnesses such as `sealr-validation` can call `sealr_identity_verifier::verify_release_manifest` / `verify_release_manifest_json` or invoke `sealr-identity-verifier release-manifest --json` to evaluate release authenticity with the exact same parser, rollback policy, and receipt schema.
+
+### Explicit non-claims
+
+- No production Ed25519 or ML-DSA-87 release signing keys have been generated or published.
+- No FIPS 140-3 or FIPS 204 module validation is claimed (`fips_validation_claimed` is always `false`).
+- Release packaging, CI workflows, `sealr update`, and `crates/sealr/` archive admission/extraction semantics are unchanged.
