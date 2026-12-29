@@ -13,6 +13,8 @@ name = "sealr-identity-verifier"
 path = "src/main.rs"
 
 [dependencies]
+ed25519-compact = { version = "2.8.0", default-features = false }
+fips204 = { version = "0.5.2", default-features = false, features = ["ml-dsa-87"] }
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true

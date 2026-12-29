@@ -19,6 +19,9 @@ use std::process::Command;
 use std::sync::atomic::{AtomicU64, Ordering as AtomicOrdering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use ed25519_compact::{PublicKey as Ed25519PublicKey, Signature as Ed25519Signature};
+use fips204::ml_dsa_87;
+use fips204::traits::{SerDes as _, Verifier as _};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256, Sha384, Sha512};
 
@@ -550,8 +553,77 @@ pub trait SignatureVerifier {
     ) -> Result<(), VerifyError>;
 }
 
-/// Default fail-closed backend when the host has no configured native Ed25519
-/// or FIPS 204 ML-DSA-87 verification provider.
+/// Native pure-Rust offline cryptographic backend for RFC 8032 Ed25519
+/// (`ed25519-compact`) and NIST FIPS 204 ML-DSA-87 (`fips204`).
+///
+/// Performs real offline signature verification with zero C/FFI or network
+/// calls. This is a pure-Rust software implementation and does not claim
+/// FIPS 140-3 or FIPS 204 module validation (`fips_validation_claimed` stays
+/// `false`).
+#[derive(Clone, Copy, Debug, Default)]
+pub struct NativeCryptoVerifier;
+
+impl SignatureVerifier for NativeCryptoVerifier {
+    fn backend_name(&self) -> &'static str {
+        "native-fips204-ed25519"
+    }
+
+    fn verify_signature(
+        &self,
+        algorithm: SignatureAlgorithm,
+        public_key: &[u8],
+        message: &[u8],
+        signature: &[u8],
+    ) -> Result<(), VerifyError> {
+        if public_key.len() != algorithm.public_key_len() {
+            return Err(VerifyError::new(format!(
+                "{algorithm} public key length {} does not match required {} bytes",
+                public_key.len(),
+                algorithm.public_key_len()
+            )));
+        }
+        if signature.len() != algorithm.signature_len() {
+            return Err(VerifyError::new(format!(
+                "{algorithm} signature length {} does not match required {} bytes",
+                signature.len(),
+                algorithm.signature_len()
+            )));
+        }
+        match algorithm {
+            SignatureAlgorithm::Ed25519 => {
+                let pk = Ed25519PublicKey::from_slice(public_key).map_err(|error| {
+                    VerifyError::new(format!("invalid ed25519 public key: {error}"))
+                })?;
+                let sig = Ed25519Signature::from_slice(signature).map_err(|error| {
+                    VerifyError::new(format!("invalid ed25519 signature: {error}"))
+                })?;
+                pk.verify(message, &sig).map_err(|error| {
+                    VerifyError::new(format!("ed25519 signature verification failed: {error}"))
+                })
+            }
+            SignatureAlgorithm::MlDsa87 => {
+                let pk_bytes: [u8; ml_dsa_87::PK_LEN] = public_key.try_into().map_err(|_| {
+                    VerifyError::new("ml-dsa-87 public key byte length conversion failed")
+                })?;
+                let sig_bytes: [u8; ml_dsa_87::SIG_LEN] = signature.try_into().map_err(|_| {
+                    VerifyError::new("ml-dsa-87 signature byte length conversion failed")
+                })?;
+                let pk = ml_dsa_87::PublicKey::try_from_bytes(pk_bytes).map_err(|detail| {
+                    VerifyError::new(format!("invalid ml-dsa-87 public key: {detail}"))
+                })?;
+                // FIPS 204 Algorithm 3 ML-DSA.Verify(pk, M, sig, ctx = "") over
+                // the domain-separated canonical manifest payload.
+                if !pk.verify(message, &sig_bytes, &[]) {
+                    return Err(VerifyError::new("ml-dsa-87 signature verification failed"));
+                }
+                Ok(())
+            }
+        }
+    }
+}
+
+/// Fail-closed backend for testing or environments without a configured
+/// cryptographic verification provider.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct UnavailableCryptoBackend;
 
@@ -1011,6 +1083,8 @@ pub fn verify_release_manifest(
             let payload = canonical_signed_payload(manifest)?;
             let mut verified_algorithms = BTreeSet::new();
             let mut verified_key_ids = BTreeSet::new();
+            let mut verified_ed25519_keys = BTreeSet::new();
+            let mut verified_mldsa87_keys = BTreeSet::new();
 
             for signature in &decoded_signatures {
                 if roots.revoked_key_ids.contains(signature.key_id) {
@@ -1042,6 +1116,12 @@ pub fn verify_release_manifest(
                         signature.key_id
                     ))
                 })?;
+                if roots.revoked_public_keys.contains(&root.public_key) {
+                    return Err(VerifyError::new(format!(
+                        "signature key {:?} reuses revoked root public key material",
+                        signature.key_id
+                    )));
+                }
 
                 if root.algorithm != signature.algorithm {
                     return Err(VerifyError::new(format!(
@@ -1078,6 +1158,20 @@ pub fn verify_release_manifest(
 
                 verified_algorithms.insert(signature.algorithm);
                 verified_key_ids.insert(signature.key_id.to_owned());
+                match signature.algorithm {
+                    SignatureAlgorithm::Ed25519 => {
+                        verified_ed25519_keys.insert(signature.key_id);
+                    }
+                    SignatureAlgorithm::MlDsa87 => {
+                        verified_mldsa87_keys.insert(signature.key_id);
+                    }
+                }
+            }
+
+            if !verified_ed25519_keys.is_disjoint(&verified_mldsa87_keys) {
+                return Err(VerifyError::new(
+                    "RFC 10073 section 9.3 violation: ed25519 and ml-dsa-87 signatures must use distinct keys",
+                ));
             }
 
             match profile {
@@ -1341,6 +1435,7 @@ struct ValidatedTrustRootSet {
     min_manifest_epoch: u64,
     keys: HashMap<String, ValidatedRootKey>,
     revoked_key_ids: HashSet<String>,
+    revoked_public_keys: HashSet<Vec<u8>>,
 }
 
 fn validate_trust_root_set(roots: &TrustRootSet) -> Result<ValidatedTrustRootSet, VerifyError> {
@@ -1369,6 +1464,9 @@ fn validate_trust_root_set(roots: &TrustRootSet) -> Result<ValidatedTrustRootSet
     }
 
     let mut keys = HashMap::with_capacity(roots.roots.len());
+    let mut seen_public_keys: HashMap<Vec<u8>, String> = HashMap::with_capacity(roots.roots.len());
+    let mut ed25519_keys: HashMap<[u8; 32], String> = HashMap::new();
+    let mut mldsa87_rho_prefixes: HashMap<[u8; 32], String> = HashMap::new();
     for entry in &roots.roots {
         validate_key_id(&entry.key_id)?;
         let algorithm = SignatureAlgorithm::parse(&entry.algorithm)?;
@@ -1380,6 +1478,40 @@ fn validate_trust_root_set(roots: &TrustRootSet) -> Result<ValidatedTrustRootSet
                 public_key.len(),
                 algorithm.public_key_len()
             )));
+        }
+        // RFC 10073 section 9.3 key separation: forbid reusing identical raw
+        // public key material across distinct key IDs or roles.
+        if let Some(existing_id) = seen_public_keys.insert(public_key.clone(), entry.key_id.clone())
+        {
+            return Err(VerifyError::new(format!(
+                "RFC 10073 section 9.3 key separation violation: trust root {:?} reuses public key bytes already assigned to {:?}",
+                entry.key_id, existing_id
+            )));
+        }
+        // Also forbid sharing a 32-byte key/seed prefix between classical
+        // Ed25519 keys and ML-DSA-87 public keys (whose first 32 bytes are rho).
+        let prefix: [u8; 32] = public_key[..32]
+            .try_into()
+            .expect("all supported public keys are at least 32 bytes");
+        match algorithm {
+            SignatureAlgorithm::Ed25519 => {
+                if let Some(pq_id) = mldsa87_rho_prefixes.get(&prefix) {
+                    return Err(VerifyError::new(format!(
+                        "RFC 10073 section 9.3 key separation violation: ed25519 key {:?} shares 32-byte key material with ml-dsa-87 key {:?}",
+                        entry.key_id, pq_id
+                    )));
+                }
+                ed25519_keys.insert(prefix, entry.key_id.clone());
+            }
+            SignatureAlgorithm::MlDsa87 => {
+                if let Some(ed_id) = ed25519_keys.get(&prefix) {
+                    return Err(VerifyError::new(format!(
+                        "RFC 10073 section 9.3 key separation violation: ml-dsa-87 key {:?} shares 32-byte key material with ed25519 key {:?}",
+                        entry.key_id, ed_id
+                    )));
+                }
+                mldsa87_rho_prefixes.insert(prefix, entry.key_id.clone());
+            }
         }
         let not_before = UtcTimestamp::parse_rfc3339_utc(&entry.not_before)?;
         let not_after = UtcTimestamp::parse_rfc3339_utc(&entry.not_after)?;
@@ -1409,12 +1541,16 @@ fn validate_trust_root_set(roots: &TrustRootSet) -> Result<ValidatedTrustRootSet
     }
 
     let mut revoked_key_ids = HashSet::with_capacity(roots.revoked_key_ids.len());
+    let mut revoked_public_keys = HashSet::new();
     for revoked in &roots.revoked_key_ids {
         validate_key_id(revoked)?;
         if !revoked_key_ids.insert(revoked.clone()) {
             return Err(VerifyError::new(format!(
                 "trust root set contains duplicate revoked_key_id {revoked:?}"
             )));
+        }
+        if let Some(root_key) = keys.get(revoked) {
+            revoked_public_keys.insert(root_key.public_key.clone());
         }
     }
 
@@ -1423,6 +1559,7 @@ fn validate_trust_root_set(roots: &TrustRootSet) -> Result<ValidatedTrustRootSet
         min_manifest_epoch: roots.min_manifest_epoch,
         keys,
         revoked_key_ids,
+        revoked_public_keys,
     })
 }
 
@@ -1456,6 +1593,7 @@ fn decode_and_validate_signatures(
     signatures: &[ReleaseSignature],
 ) -> Result<Vec<DecodedSignature<'_>>, VerifyError> {
     let mut seen_keys = HashSet::with_capacity(signatures.len());
+    let mut seen_sig_bytes: HashSet<Vec<u8>> = HashSet::with_capacity(signatures.len());
     let mut decoded = Vec::with_capacity(signatures.len());
     for entry in signatures {
         validate_key_id(&entry.key_id)?;
@@ -1473,6 +1611,12 @@ fn decode_and_validate_signatures(
                 entry.key_id,
                 bytes.len(),
                 algorithm.signature_len()
+            )));
+        }
+        if !seen_sig_bytes.insert(bytes.clone()) {
+            return Err(VerifyError::new(format!(
+                "release manifest contains duplicate signature bytes for key_id {:?}",
+                entry.key_id
             )));
         }
         decoded.push(DecodedSignature {
@@ -2589,5 +2733,281 @@ mod tests {
         // Leap-year date validation.
         assert!(UtcTimestamp::parse_rfc3339_utc("2024-02-29T12:00:00Z").is_ok());
         assert!(UtcTimestamp::parse_rfc3339_utc("2026-02-29T12:00:00Z").is_err());
+    }
+
+    struct RealCryptoFixture {
+        manifest: ReleaseManifest,
+        roots: TrustRootSet,
+        observed: ObservedArchiveDigests,
+        attestation: GitHubAttestationEvidence,
+        now: UtcTimestamp,
+        pq_alt_pk: Vec<u8>,
+    }
+
+    fn build_real_crypto_fixture() -> RealCryptoFixture {
+        use ed25519_compact::{KeyPair, Seed};
+        use fips204::traits::{KeyGen as _, Signer as _};
+
+        let archive = b"real-crypto sealr release archive fixture bytes";
+        let observed = compute_archive_digests_bytes(archive);
+        let commit = "603239ebc91e18abb96d753f6ab08c2e6550eeba".to_owned();
+
+        let ed_kp = KeyPair::from_seed(Seed::new([0x11_u8; 32]));
+        let (pq_pk, pq_sk) = ml_dsa_87::KG::keygen_from_seed(&[0x22_u8; 32]);
+        let (pq_alt_pk, _pq_alt_sk) = ml_dsa_87::KG::keygen_from_seed(&[0x33_u8; 32]);
+
+        let mut manifest = ReleaseManifest {
+            schema: RELEASE_MANIFEST_SCHEMA.to_owned(),
+            repository: EXPECTED_REPOSITORY.to_owned(),
+            version: "0.1.0-alpha.21".to_owned(),
+            tag: "v0.1.0-alpha.21".to_owned(),
+            source_commit: commit.clone(),
+            target: "x86_64-unknown-linux-gnu".to_owned(),
+            archive_name: "sealr-0.1.0-alpha.21-x86_64-unknown-linux-gnu.tar.gz".to_owned(),
+            archive_size: observed.size,
+            digests: ReleaseDigests {
+                sha256: observed.sha256.clone(),
+                sha384: observed.sha384.clone().unwrap(),
+                sha512: observed.sha512.clone().unwrap(),
+            },
+            issued_at: "2026-12-20T00:00:00Z".to_owned(),
+            expires_at: "2027-03-20T00:00:00Z".to_owned(),
+            manifest_epoch: 20,
+            attestation_required: true,
+            signatures: Vec::new(),
+        };
+
+        let payload = canonical_signed_payload(&manifest).expect("canonical payload");
+        let ed_sig = ed_kp.sk.sign(&payload, None);
+        let pq_sig = pq_sk
+            .try_sign_with_seed(&[0x44_u8; 32], &payload, &[])
+            .expect("real ML-DSA-87 sign");
+
+        manifest.signatures = vec![
+            ReleaseSignature {
+                key_id: "root-ed25519-real-2026".to_owned(),
+                algorithm: "ed25519".to_owned(),
+                signature_hex: encode_hex(ed_sig.as_ref()),
+            },
+            ReleaseSignature {
+                key_id: "root-mldsa87-real-2026".to_owned(),
+                algorithm: "ml-dsa-87".to_owned(),
+                signature_hex: encode_hex(&pq_sig),
+            },
+        ];
+
+        let roots = TrustRootSet {
+            schema: TRUST_ROOTS_SCHEMA.to_owned(),
+            repository: EXPECTED_REPOSITORY.to_owned(),
+            min_version: "0.1.0-alpha.21".to_owned(),
+            min_manifest_epoch: 15,
+            roots: vec![
+                TrustRootKey {
+                    key_id: "root-ed25519-real-2026".to_owned(),
+                    algorithm: "ed25519".to_owned(),
+                    public_key_hex: encode_hex(ed_kp.pk.as_ref()),
+                    not_before: "2026-01-01T00:00:00Z".to_owned(),
+                    not_after: "2028-01-01T00:00:00Z".to_owned(),
+                },
+                TrustRootKey {
+                    key_id: "root-mldsa87-real-2026".to_owned(),
+                    algorithm: "ml-dsa-87".to_owned(),
+                    public_key_hex: encode_hex(&pq_pk.into_bytes()),
+                    not_before: "2026-01-01T00:00:00Z".to_owned(),
+                    not_after: "2028-01-01T00:00:00Z".to_owned(),
+                },
+            ],
+            revoked_key_ids: Vec::new(),
+        };
+
+        let attestation = GitHubAttestationEvidence {
+            verified: true,
+            immutable_release_verified: true,
+            repository: EXPECTED_REPOSITORY.to_owned(),
+            signer_workflow: EXPECTED_SIGNER_WORKFLOW.to_owned(),
+            source_digest: commit.clone(),
+            source_ref: "refs/tags/v0.1.0-alpha.21".to_owned(),
+            signer_digest: commit,
+            deny_self_hosted_runners: true,
+        };
+
+        RealCryptoFixture {
+            manifest,
+            roots,
+            observed,
+            attestation,
+            now: UtcTimestamp::parse_rfc3339_utc("2026-12-28T12:00:00Z").unwrap(),
+            pq_alt_pk: pq_alt_pk.into_bytes().to_vec(),
+        }
+    }
+
+    #[test]
+    fn native_crypto_verifier_accepts_valid_dual_anchor_hybrid_and_pq_strict() {
+        let fixture = build_real_crypto_fixture();
+
+        let hybrid = verify_release_manifest(
+            &fixture.manifest,
+            Some(&fixture.roots),
+            &fixture.observed,
+            Some(&fixture.attestation),
+            ReleaseVerificationProfile::DualAnchorHybrid,
+            fixture.now,
+            &NativeCryptoVerifier,
+        )
+        .expect("real dual-anchor hybrid manifest must verify");
+        assert!(hybrid.github_attestation_verified);
+        assert!(hybrid.independent_root_authenticated);
+        assert!(!hybrid.fips_validation_claimed);
+        assert_eq!(hybrid.crypto_backend, "native-fips204-ed25519");
+        assert_eq!(hybrid.verified_algorithms, vec!["ed25519", "ml-dsa-87"]);
+
+        let mut pq_only_manifest = fixture.manifest.clone();
+        pq_only_manifest
+            .signatures
+            .retain(|entry| entry.algorithm == "ml-dsa-87");
+        let pq_strict = verify_release_manifest(
+            &pq_only_manifest,
+            Some(&fixture.roots),
+            &fixture.observed,
+            Some(&fixture.attestation),
+            ReleaseVerificationProfile::PostQuantumStrict,
+            fixture.now,
+            &NativeCryptoVerifier,
+        )
+        .expect("real ML-DSA-87 post-quantum-strict manifest must verify");
+        assert!(pq_strict.independent_root_authenticated);
+        assert!(!pq_strict.fips_validation_claimed);
+        assert_eq!(pq_strict.verified_algorithms, vec!["ml-dsa-87"]);
+    }
+
+    #[test]
+    fn native_crypto_verifier_rejects_single_bit_flips_wrong_key_and_revocation() {
+        let fixture = build_real_crypto_fixture();
+
+        // Single-bit flip in the 4,627-byte FIPS 204 ML-DSA-87 signature fails closed.
+        let mut flipped_pq = fixture.manifest.clone();
+        let mut pq_bytes = decode_hex(&flipped_pq.signatures[1].signature_hex, "pq sig").unwrap();
+        assert_eq!(pq_bytes.len(), ML_DSA_87_SIGNATURE_BYTES);
+        pq_bytes[2048] ^= 0x01;
+        flipped_pq.signatures[1].signature_hex = encode_hex(&pq_bytes);
+        let err = verify_release_manifest(
+            &flipped_pq,
+            Some(&fixture.roots),
+            &fixture.observed,
+            Some(&fixture.attestation),
+            ReleaseVerificationProfile::PostQuantumStrict,
+            fixture.now,
+            &NativeCryptoVerifier,
+        )
+        .expect_err("single-bit flip in ML-DSA-87 signature must fail");
+        assert!(err.to_string().contains("ml-dsa-87"));
+
+        // Single-bit flip in Ed25519 signature fails closed in dual-anchor-hybrid.
+        let mut flipped_ed = fixture.manifest.clone();
+        let mut ed_bytes = decode_hex(&flipped_ed.signatures[0].signature_hex, "ed sig").unwrap();
+        ed_bytes[31] ^= 0x80;
+        flipped_ed.signatures[0].signature_hex = encode_hex(&ed_bytes);
+        let err = verify_release_manifest(
+            &flipped_ed,
+            Some(&fixture.roots),
+            &fixture.observed,
+            Some(&fixture.attestation),
+            ReleaseVerificationProfile::DualAnchorHybrid,
+            fixture.now,
+            &NativeCryptoVerifier,
+        )
+        .expect_err("single-bit flip in Ed25519 signature must fail");
+        assert!(err.to_string().contains("ed25519"));
+
+        // Single-bit change in signed manifest metadata fails closed.
+        let mut tampered_epoch = fixture.manifest.clone();
+        tampered_epoch.manifest_epoch += 1;
+        assert!(
+            verify_release_manifest(
+                &tampered_epoch,
+                Some(&fixture.roots),
+                &fixture.observed,
+                Some(&fixture.attestation),
+                ReleaseVerificationProfile::DualAnchorHybrid,
+                fixture.now,
+                &NativeCryptoVerifier,
+            )
+            .is_err()
+        );
+
+        // Wrong ML-DSA-87 public key fails closed.
+        let mut wrong_pk_roots = fixture.roots.clone();
+        wrong_pk_roots.roots[1].public_key_hex = encode_hex(&fixture.pq_alt_pk);
+        assert!(
+            verify_release_manifest(
+                &fixture.manifest,
+                Some(&wrong_pk_roots),
+                &fixture.observed,
+                Some(&fixture.attestation),
+                ReleaseVerificationProfile::PostQuantumStrict,
+                fixture.now,
+                &NativeCryptoVerifier,
+            )
+            .is_err()
+        );
+
+        // Revoked key fails closed even with a cryptographically valid signature.
+        let mut revoked_roots = fixture.roots.clone();
+        revoked_roots
+            .revoked_key_ids
+            .push("root-mldsa87-real-2026".to_owned());
+        let err = verify_release_manifest(
+            &fixture.manifest,
+            Some(&revoked_roots),
+            &fixture.observed,
+            Some(&fixture.attestation),
+            ReleaseVerificationProfile::PostQuantumStrict,
+            fixture.now,
+            &NativeCryptoVerifier,
+        )
+        .expect_err("revoked ML-DSA-87 root must fail");
+        assert!(err.to_string().contains("revoked"));
+    }
+
+    #[test]
+    fn rfc10073_key_separation_rejects_duplicate_and_cross_algorithm_key_material() {
+        let fixture = build_real_crypto_fixture();
+
+        // Reusing identical raw ML-DSA-87 public key bytes under two key_ids is rejected.
+        let mut aliased_roots = fixture.roots.clone();
+        aliased_roots.roots.push(TrustRootKey {
+            key_id: "root-mldsa87-alias".to_owned(),
+            algorithm: "ml-dsa-87".to_owned(),
+            public_key_hex: fixture.roots.roots[1].public_key_hex.clone(),
+            not_before: "2026-01-01T00:00:00Z".to_owned(),
+            not_after: "2028-01-01T00:00:00Z".to_owned(),
+        });
+        let err = verify_release_manifest(
+            &fixture.manifest,
+            Some(&aliased_roots),
+            &fixture.observed,
+            Some(&fixture.attestation),
+            ReleaseVerificationProfile::DualAnchorHybrid,
+            fixture.now,
+            &NativeCryptoVerifier,
+        )
+        .expect_err("duplicate raw public key material must fail RFC 10073 section 9.3");
+        assert!(err.to_string().contains("RFC 10073 section 9.3"));
+
+        // Sharing the 32-byte leading key/rho material between Ed25519 and ML-DSA-87 is rejected.
+        let mut shared_prefix_roots = fixture.roots.clone();
+        let pq_prefix_hex = shared_prefix_roots.roots[1].public_key_hex[..64].to_owned();
+        shared_prefix_roots.roots[0].public_key_hex = pq_prefix_hex;
+        let err = verify_release_manifest(
+            &fixture.manifest,
+            Some(&shared_prefix_roots),
+            &fixture.observed,
+            Some(&fixture.attestation),
+            ReleaseVerificationProfile::DualAnchorHybrid,
+            fixture.now,
+            &NativeCryptoVerifier,
+        )
+        .expect_err("shared 32-byte classical/PQ key material must fail RFC 10073 section 9.3");
+        assert!(err.to_string().contains("RFC 10073 section 9.3"));
     }
 }
