@@ -42,7 +42,7 @@ The release matrix remains:
 
 ## Rust version policy
 
-The current minimum supported Rust version is 1.100. Package metadata declares `rust-version = "1.100"`. `rust-toolchain.toml` is the single source of truth for the exact contributor and CI pin (currently 1.101.0). Required workflows resolve that channel through `scripts/ci_resolve_rust_version.sh` rather than hard-coding `RUST_VERSION` or relying on a moving stable channel.
+The current minimum supported Rust version is 1.100. Package metadata declares `rust-version = "1.100"`. `rust-toolchain.toml` is the single source of truth for the exact contributor and CI pin (currently 1.101.0). Required workflows resolve that channel through `scripts/ci_resolve_rust_version.sh` rather than hard-coding `RUST_VERSION` or relying on a moving stable channel. The assurance manifest does not duplicate the channel under `tools.rust`; required CI derives it from `rust-toolchain.toml` and checks the active `rustc` against that file.
 
 During the preview series, raising the MSRV requires an explicit changelog entry, package-metadata update, and green packaged-consumer build on the new minimum. After a stable 1.x release, patch releases do not raise the MSRV. A minor release may raise it only as a documented compatibility decision.
 

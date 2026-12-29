@@ -1,6 +1,10 @@
 [CmdletBinding()]
 param(
-    [string]$RepositoryRoot = (Split-Path -Parent $PSScriptRoot)
+    [string]$RepositoryRoot = (Split-Path -Parent $PSScriptRoot),
+
+    # After workflows resolve and select the pin, require the active env and rustc
+    # to match rust-toolchain.toml. Structural checks always run.
+    [switch]$RequireActiveToolchain
 )
 
 Set-StrictMode -Version Latest
@@ -17,12 +21,23 @@ function Assert-True {
     }
 }
 
+function Get-PropertyNames {
+    param([object]$Object)
+
+    if ($null -eq $Object) {
+        return @()
+    }
+
+    return @($Object.PSObject.Properties | ForEach-Object { [string]$_.Name })
+}
+
 $toolchainPath = Join-Path $RepositoryRoot 'rust-toolchain.toml'
 Assert-True -Condition (Test-Path -LiteralPath $toolchainPath -PathType Leaf) -Message 'rust-toolchain.toml is missing'
 $toolchain = Get-Content -LiteralPath $toolchainPath -Raw
 $channelMatch = [regex]::Match($toolchain, '(?m)^channel = "(?<value>[^"]+)"\r?$')
 Assert-True -Condition $channelMatch.Success -Message 'rust-toolchain.toml is missing a channel value'
 $channel = $channelMatch.Groups['value'].Value
+Assert-True -Condition (-not [string]::IsNullOrWhiteSpace($channel)) -Message 'rust-toolchain.toml channel is empty'
 
 $resolveScriptRel = 'scripts/ci_resolve_rust_version.sh'
 $resolveScriptPath = Join-Path $RepositoryRoot $resolveScriptRel
@@ -57,7 +72,33 @@ foreach ($workflowName in $workflowNames) {
 $manifestPath = Join-Path $RepositoryRoot 'tests/assurance/manifest.json'
 Assert-True -Condition (Test-Path -LiteralPath $manifestPath -PathType Leaf) -Message 'assurance manifest is missing'
 $manifest = Get-Content -LiteralPath $manifestPath -Raw | ConvertFrom-Json
-Assert-True -Condition ($manifest.tools.rust -eq $channel) `
-    -Message "assurance manifest tools.rust ($($manifest.tools.rust)) drifted from rust-toolchain.toml ($channel)"
+$toolNames = Get-PropertyNames -Object $manifest.tools
+Assert-True -Condition (-not ($toolNames -contains 'rust')) `
+    -Message 'assurance manifest tools.rust must not duplicate rust-toolchain.toml; derive the channel from that file'
+Assert-True -Condition ([string]$manifest.kani_compatibility_assumption).Contains('rust-toolchain.toml') `
+    -Message 'kani_compatibility_assumption must bind required CI to rust-toolchain.toml rather than a second version pin'
+Assert-True -Condition (-not [regex]::IsMatch([string]$manifest.kani_compatibility_assumption, 'Rust 1\.\d+\.\d+')) `
+    -Message 'kani_compatibility_assumption must not hard-code a Rust x.y.z pin'
+$semverReport = @($manifest.discovery_reports) |
+    Where-Object { [string]$_.id -eq 'semver.public-api-source-baseline-20260913.v1' } |
+    Select-Object -First 1
+Assert-True -Condition ($null -ne $semverReport) -Message 'semver discovery report is missing from the assurance manifest'
+Assert-True -Condition ([string]$semverReport.bounded_by).Contains('rust-toolchain.toml') `
+    -Message 'semver discovery bound must reference rust-toolchain.toml rather than a second version pin'
+Assert-True -Condition (-not [regex]::IsMatch([string]$semverReport.bounded_by, 'Rust 1\.\d+\.\d+')) `
+    -Message 'semver discovery bound must not hard-code a Rust x.y.z pin'
+
+if ($RequireActiveToolchain) {
+    $resolvedEnv = [string]$env:RUST_VERSION
+    Assert-True -Condition (-not [string]::IsNullOrWhiteSpace($resolvedEnv)) `
+        -Message 'RequireActiveToolchain needs RUST_VERSION from scripts/ci_resolve_rust_version.sh'
+    Assert-True -Condition ($resolvedEnv -eq $channel) `
+        -Message "RUST_VERSION env ($resolvedEnv) drifted from rust-toolchain.toml ($channel)"
+    $rustc = Get-Command rustc -ErrorAction SilentlyContinue
+    Assert-True -Condition ($null -ne $rustc) -Message 'RequireActiveToolchain needs rustc on PATH'
+    $rustcVersion = (& rustc --version).Trim()
+    Assert-True -Condition ($rustcVersion -match ('^rustc ' + [regex]::Escape($channel) + '(?:\s|$)')) `
+        -Message "active rustc ($rustcVersion) drifted from rust-toolchain.toml ($channel)"
+}
 
 Write-Output "Rust toolchain pin is consistent with channel $channel"

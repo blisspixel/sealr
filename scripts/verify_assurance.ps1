@@ -68,7 +68,13 @@ $toolchainChannel = [regex]::Match(
     '(?m)^channel = "(?<value>[^"]+)"\r?$'
 ).Groups['value'].Value
 Assert-True -Condition (-not [string]::IsNullOrWhiteSpace($toolchainChannel)) -Message 'rust-toolchain.toml is missing a channel value'
-Assert-True -Condition ($manifest.tools.rust -eq $toolchainChannel) -Message 'assurance Rust version drifted from rust-toolchain.toml'
+$toolNames = @($manifest.tools.PSObject.Properties | ForEach-Object { [string]$_.Name })
+Assert-True -Condition (-not ($toolNames -contains 'rust')) `
+    -Message 'assurance manifest tools.rust must not duplicate rust-toolchain.toml; derive the channel from that file'
+Assert-True -Condition ([string]$manifest.kani_compatibility_assumption).Contains('rust-toolchain.toml') `
+    -Message 'kani_compatibility_assumption must bind required CI to rust-toolchain.toml'
+Assert-True -Condition (-not [regex]::IsMatch([string]$manifest.kani_compatibility_assumption, 'Rust 1\.\d+\.\d+')) `
+    -Message 'kani_compatibility_assumption must not hard-code a Rust x.y.z pin'
 Assert-True -Condition ($manifest.semver_tool_archive_sha256 -eq 'cacadafaa5cd27ae6d05a74a103266917ebab4c5e43c898360e177d4fbf06a65') -Message 'cargo-semver-checks archive digest drifted'
 Assert-True -Condition ($manifest.semver_baseline_tag -eq 'source-baseline-20260913') -Message 'semver baseline tag drifted'
 Assert-True -Condition ($manifest.semver_baseline_rev -eq '157d47168ea7bdab1a5d0a1a7c2c8ec896d195d1') -Message 'semver baseline revision drifted'
@@ -292,6 +298,12 @@ foreach ($report in $reports) {
     Assert-NonemptyText -Value $report.bounded_by -Context "discovery report $($report.id) bound"
     Assert-NonemptyText -Value $report.result_policy -Context "discovery report $($report.id) result policy"
     Assert-NonemptyText -Value $report.nonclaim -Context "discovery report $($report.id) nonclaim"
+    if ([string]$report.id -eq 'semver.public-api-source-baseline-20260913.v1') {
+        Assert-True -Condition ([string]$report.bounded_by).Contains('rust-toolchain.toml') `
+            -Message 'semver discovery bound must reference rust-toolchain.toml rather than a second version pin'
+        Assert-True -Condition (-not [regex]::IsMatch([string]$report.bounded_by, 'Rust 1\.\d+\.\d+')) `
+            -Message 'semver discovery bound must not hard-code a Rust x.y.z pin'
+    }
 }
 
 Assert-True -Condition ($ledger.schema -eq 'sealr.assurance-promotion-ledger.v1') -Message 'promotion ledger schema drifted'

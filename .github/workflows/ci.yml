@@ -108,6 +108,10 @@ jobs:
       - name: Select pinned Rust
         run: rustup default ${{ env.RUST_VERSION }}
 
+      - name: Assert active Rust matches rust-toolchain.toml
+        shell: pwsh
+        run: pwsh -NoLogo -NoProfile -File scripts/verify_rust_toolchain_pin.ps1 -RequireActiveToolchain
+
       - name: Assert Linux package floor
         shell: pwsh
         run: pwsh -NoLogo -NoProfile -File scripts/verify_native_floor.ps1 -ExpectedTarget x86_64-unknown-linux-gnu
