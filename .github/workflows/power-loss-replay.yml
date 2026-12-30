@@ -18,7 +18,6 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RUST_VERSION: 1.100.1
 
 jobs:
   ext4-blklogwrites:
@@ -34,6 +33,10 @@ jobs:
           sudo apt-get update
           sudo apt-get install --yes --no-install-recommends \
             busybox-static cpio e2fsprogs qemu-system-x86 xz-utils zstd
+
+      - name: Resolve pinned Rust from rust-toolchain.toml
+        shell: bash
+        run: bash scripts/ci_resolve_rust_version.sh
 
       - name: Install pinned Rust
         run: |

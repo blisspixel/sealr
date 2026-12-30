@@ -41,7 +41,7 @@ In addition, the host negative control mutates a known-complete `ext4` image via
 
 ## Reproduction
 
-On x86_64 Linux with `busybox-static`, `cpio`, `e2fsprogs` (`mkfs.ext4`, `e2fsck`, `debugfs`), `qemu-system-x86_64`, `xz`, `zstd`, Rust `1.100.1`, and target `x86_64-unknown-linux-musl`:
+On x86_64 Linux with `busybox-static`, `cpio`, `e2fsprogs` (`mkfs.ext4`, `e2fsck`, `debugfs`), `qemu-system-x86_64`, `xz`, `zstd`, Rust `1.101.0`, and target `x86_64-unknown-linux-musl`:
 
 ```console
 bash scripts/verify_power_loss_replay.sh

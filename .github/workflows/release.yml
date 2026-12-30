@@ -15,7 +15,6 @@ concurrency:
 env:
   MACOSX_DEPLOYMENT_TARGET: "26.0"
   RELEASE_VERSION: 0.1.0-alpha.21
-  RUST_VERSION: 1.100.1
 
 jobs:
   validate:
@@ -34,6 +33,10 @@ jobs:
 
       - name: Verify authorship and publication metadata
         run: python3 scripts/verify_attribution.py --ci
+
+      - name: Resolve pinned Rust from rust-toolchain.toml
+        shell: bash
+        run: bash scripts/ci_resolve_rust_version.sh
 
       - name: Install pinned Rust
         run: rustup toolchain install "${RUST_VERSION}" --profile minimal
@@ -282,6 +285,10 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+
+      - name: Resolve pinned Rust from rust-toolchain.toml
+        shell: bash
+        run: bash scripts/ci_resolve_rust_version.sh
 
       - name: Install pinned Rust
         shell: pwsh

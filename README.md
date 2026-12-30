@@ -125,7 +125,7 @@ archive can contain harmful files.
 
 ### Build from source
 
-The repository pins `Rust 1.100.1` (`rust-version = "1.100"` in `Cargo.toml`):
+The repository pins `Rust 1.101.0` (`rust-version = "1.100"` in `Cargo.toml`):
 
 ```sh
 git clone https://github.com/blisspixel/sealr.git
